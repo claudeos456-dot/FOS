@@ -1,0 +1,41 @@
+name: Build Feather OS ISO
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build inside a Debian container
+        run: |
+          docker run --rm --privileged -v "$PWD":/work -w /work debian:trixie \
+            bash -c "apt-get update && apt-get install -y sudo python3 python3-pil && chmod +x build.sh auto/* && ./build.sh"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: feather-os-iso
+          path: feather-os-*.iso
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+      - name: Publish ISO to a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: Feather OS build #${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          body: "Feather OS ISO from build #${{ github.run_number }} (commit ${{ github.sha }})."
+          files: feather-os-*.iso
