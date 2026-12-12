@@ -1,0 +1,1 @@
+fos-setup ALL=(root) NOPASSWD: /usr/lib/fos/fos-apply-setup

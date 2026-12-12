@@ -1,0 +1,33 @@
+---
+componentName: fos
+welcomeStyleCalamares: false
+strings:
+  productName: Feather OS
+  shortProductName: Feather
+  version: 1.0
+  shortVersion: 1.0
+  versionedName: Feather OS 1.0
+  shortVersionedName: Feather 1.0
+  bootloaderEntryName: Feather OS
+  productUrl: https://github.com/claudeos456-dot/FOS
+  supportUrl: https://github.com/claudeos456-dot/FOS/issues
+  knownIssuesUrl: https://github.com/claudeos456-dot/FOS/issues
+  releaseNotesUrl: https://github.com/claudeos456-dot/FOS/releases
+images:
+  productLogo: "logo.png"
+  productIcon: "logo.png"
+  productWelcome: "welcome.png"
+slideshow: "show.qml"
+slideshowAPI: 2
+stylesheet: "stylesheet.qss"
+windowExpanding: normal
+windowSize: 900px,580px
+windowPlacement: center
+# Light grey sidebar, current step in a soft blue pill. Both key spellings are given because Calamares versions differ.
+style:
+  sidebarBackground: "#f2f2f2"
+  sidebarText: "#2e3436"
+  sidebarTextSelect: "#1a1a1a"
+  sidebarTextHighlight: "#cfe0f7"
+  sidebarBackgroundCurrent: "#cfe0f7"
+  sidebarTextCurrent: "#1a1a1a"

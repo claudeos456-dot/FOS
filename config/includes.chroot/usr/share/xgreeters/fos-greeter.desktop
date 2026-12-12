@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Feather OS Greeter
+Comment=Feather OS login screen
+Exec=/usr/lib/fos/fos-greeter
+Type=Application
+X-Ubuntu-Gettext-Domain=lightdm

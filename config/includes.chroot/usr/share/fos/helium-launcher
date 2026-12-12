@@ -1,0 +1,32 @@
+#!/bin/sh
+# Feather OS launcher for the Helium browser (replaces the /usr/bin/helium symlink at build time).
+# Adds flags that make it start fast and play video smoothly on small machines and virtual machines.
+REAL=/opt/helium/helium-wrapper
+[ -x "$REAL" ] || REAL=/opt/helium/helium
+
+DISABLE="Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,InterestFeedContentSuggestions"
+ENABLE=""
+FLAGS="--no-first-run --no-default-browser-check --disable-background-networking --disable-component-update --disable-breakpad"
+# --password-store=basic: do not wait for a keyring over D-Bus at start-up (a classic multi-second stall)
+FLAGS="$FLAGS --password-store=basic"
+
+mem_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null)
+if [ "${mem_kb:-0}" -lt 3000000 ]; then
+    FLAGS="$FLAGS --enable-low-end-device-mode --renderer-process-limit=3"
+fi
+
+if [ "$(cat "${XDG_RUNTIME_DIR:-/nonexistent}/fos-gl" 2>/dev/null)" = software ]; then
+    # no real GPU: skip the GPU process (it would only emulate one on the CPU, slowly) and composite in software
+    FLAGS="$FLAGS --disable-gpu --disable-software-rasterizer"
+else
+    # real GPU: hardware video decoding through VA-API where the driver supports it
+    ENABLE="AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks"
+fi
+
+# dark mode follows Settings > Appearance
+if grep -qs '"theme": *"dark"' "${XDG_CONFIG_HOME:-$HOME/.config}/fos/settings.json"; then
+    FLAGS="$FLAGS --force-dark-mode"
+fi
+
+[ -n "$ENABLE" ] && FLAGS="$FLAGS --enable-features=$ENABLE"
+exec "$REAL" $FLAGS --disable-features="$DISABLE" "$@"

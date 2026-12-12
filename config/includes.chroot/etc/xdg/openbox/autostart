@@ -1,0 +1,11 @@
+# Feather OS autostart (system-wide)
+fos-compositor start
+if [ -x "$HOME/.fehbg" ]; then "$HOME/.fehbg" & else feh --bg-fill /usr/share/backgrounds/fos/dune.jpg & fi
+[ -x "$HOME/.config/fos/display.sh" ] && "$HOME/.config/fos/display.sh" &
+lxpolkit &
+fos-settings --apply &
+fos-shell &
+/usr/lib/fos/fos-preload &
+if grep -qs 'boot=live' /proc/cmdline && [ ! -e /tmp/.fos-welcome-shown ]; then
+  touch /tmp/.fos-welcome-shown; sleep 2; fos-welcome &
+fi

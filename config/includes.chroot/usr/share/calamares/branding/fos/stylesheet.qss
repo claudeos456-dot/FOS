@@ -1,0 +1,55 @@
+/* Feather OS installer: flat, light, rounded - Adwaita-like look, drawn from scratch (no GNOME code). */
+* { font-family: "Cantarell", "Inter", "DejaVu Sans", sans-serif; font-size: 13px; color: #2e3436; }
+
+QWidget#mainApp, QStackedWidget, QScrollArea { background: #fafafa; }
+QWidget#sidebarApp { background: #f2f2f2; border-right: 1px solid #e0e0e0; }
+QWidget#logoApp, QLabel#logoApp { background: #f2f2f2; padding: 18px 0 8px 0; }
+ProgressTreeView, ProgressTreeView::viewport { background: #f2f2f2; border: none; outline: none; }
+QWidget#sidebarApp QLabel { background: transparent; }
+
+QLabel { background: transparent; }
+QLabel#welcomeText, QLabel[title="true"] { font-size: 26px; font-weight: 800; }
+
+/* buttons: flat grey, the primary action solid blue */
+QPushButton { background: #ebebeb; border: none; border-radius: 8px; padding: 7px 18px; min-height: 22px; }
+QPushButton:hover { background: #e1e1e1; }
+QPushButton:pressed { background: #d6d6d6; }
+QPushButton:disabled { color: #9a9996; background: #f0f0f0; }
+QPushButton#view-button-next, QPushButton#nextButton, QPushButton#view-button-install {
+    background: #3584e4; color: #ffffff; font-weight: 700; }
+QPushButton#view-button-next:hover, QPushButton#nextButton:hover, QPushButton#view-button-install:hover { background: #4a91e8; }
+QPushButton#view-button-next:pressed, QPushButton#nextButton:pressed { background: #2a76d2; }
+QPushButton#view-button-next:disabled, QPushButton#nextButton:disabled { background: #a9c9f2; color: #ffffff; }
+QPushButton#view-button-next:!disabled, QPushButton#nextButton:!disabled { color: #ffffff; }
+
+/* inputs: grey field, blue ring on focus */
+QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox, QComboBox {
+    background: #ebebeb; border: 2px solid transparent; border-radius: 8px; padding: 5px 10px; min-height: 22px;
+    selection-background-color: #3584e4; selection-color: #ffffff; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QTextEdit:focus { border: 2px solid #3584e4; background: #ffffff; }
+QComboBox::drop-down { border: none; width: 28px; }
+QComboBox::down-arrow { image: url(/usr/share/calamares/branding/fos/chevron-down.png); width: 16px; height: 16px; }
+QComboBox QAbstractItemView { background: #ffffff; border: 1px solid #d6d6d6; border-radius: 8px; padding: 4px;
+    selection-background-color: #cfe0f7; selection-color: #1a1a1a; outline: none; }
+
+/* lists and tables behave like Adwaita "boxed lists": white, rounded, hairline border */
+QListView, QTreeView, QTableView, QAbstractItemView { background: #ffffff; border: 1px solid #e0e0e0; border-radius: 12px;
+    alternate-background-color: #fafafa; selection-background-color: #cfe0f7; selection-color: #1a1a1a; outline: none; }
+QHeaderView::section { background: #f6f6f6; border: none; border-bottom: 1px solid #e0e0e0; padding: 6px 8px; font-weight: 700; }
+
+/* progress: thin blue bar */
+QProgressBar { background: #e0e0e0; border: none; border-radius: 4px; height: 8px; max-height: 8px; text-align: center; color: transparent; }
+QProgressBar::chunk { background: #3584e4; border-radius: 4px; }
+
+QRadioButton, QCheckBox { spacing: 8px; background: transparent; }
+QGroupBox { border: 1px solid #e0e0e0; border-radius: 12px; margin-top: 14px; padding: 12px; background: #ffffff; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; font-weight: 700; }
+
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #c0bfbc; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #c0bfbc; border-radius: 4px; min-width: 30px; }
+
+QToolTip { background: #ffffff; color: #2e3436; border: 1px solid #d6d6d6; border-radius: 6px; padding: 4px 8px; }
+QDialog, QMessageBox { background: #fafafa; }

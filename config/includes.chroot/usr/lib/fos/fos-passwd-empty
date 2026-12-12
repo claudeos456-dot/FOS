@@ -1,0 +1,7 @@
+#!/bin/sh
+# Exit 0 only if account "$1" has an EMPTY password (e.g. after `sudo passwd -d name`), otherwise 1.
+# Used by the login screen (as the lightdm user, via sudo) to skip the password box. It reveals nothing else.
+u="$1"
+case "$u" in ""|-*|*[!A-Za-z0-9_.-]*) exit 1 ;; esac
+h=$(getent shadow "$u") || exit 1
+[ -z "$(printf '%s' "$h" | cut -d: -f2)" ]

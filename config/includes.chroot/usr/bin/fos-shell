@@ -1,0 +1,1071 @@
+#!/usr/bin/env python3
+"""Feather OS shell: translucent dock/panel, app launcher, control centre."""
+import json, math, os, shlex, subprocess, sys, time
+sys.path.insert(0, "/usr/lib/fos")
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0"); gi.require_version("Wnck", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib, Gio, Pango, Wnck
+import fos_common as fc
+
+DOCK_H, MARGIN, ICON = 62, 8, 40
+POP_RISE, DOCK_RISE = 8, 22     # px a popup / the dock glides up while fading in
+
+# (tooltip, icon, command, window-class hints)
+APPS = [
+    ("Browser",  "fos-browser",  ["helium"],  ["helium", "helium-browser", "net.imput.helium"]),
+    ("Files",    "fos-files",    ["pcmanfm"],      ["pcmanfm"]),
+    ("Settings", "fos-settings", ["fos-settings"], ["fos-settings"]),
+    ("Terminal", "fos-terminal", ["lxterminal"],   ["lxterminal"]),
+    ("Photos",   "fos-photos",   ["viewnior"],     ["viewnior"]),
+    ("Music",    "fos-music",    ["audacious"],    ["audacious"]),
+    ("Calendar", "fos-calendar", ["fos-calendar"], ["fos-calendar"]),
+]
+
+# Launcher entries that are plumbing, not apps
+HIDE_IDS = {"picom.desktop", "nm-connection-editor.desktop", "htop.desktop",
+            "pcmanfm-desktop-pref.desktop", "install-debian.desktop", "calamares.desktop",
+            "calamares-install-debian.desktop"}
+
+# macOS-style glass. Tints are light because picom blurs what is behind them.
+# ".noblur" is added when picom cannot blur (old PCs), so text stays readable.
+CSS = b"""
+window#fosdock, window#fospanel, window#foslauncher { background-image: none; }
+
+/* ---- dock: clear glass, bright rim, soft sheen from top to bottom */
+window#fosdock { background-color: rgba(255,255,255,0.22);
+                 background-image: linear-gradient(to bottom, rgba(255,255,255,0.50) 0%, rgba(255,255,255,0.10) 46%, rgba(255,255,255,0.18) 100%);
+                 border-radius: 12px; border: 1px solid rgba(255,255,255,0.72);
+                 box-shadow: inset 0 1px 0 rgba(255,255,255,0.90), inset 0 -1px 0 rgba(255,255,255,0.35),
+                             inset 0 0 22px rgba(255,255,255,0.20); }
+window#fosdock.noblur { background-color: rgba(244,247,251,0.84); background-image: none; }
+window#fosdock.opaque { background-color: #eef2f7; background-image: none; }
+#fosdock button { background: none; background-image: none; border: none; box-shadow: none;
+                  padding: 4px; min-width: 0; min-height: 0; border-radius: 10px;
+                  transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
+#fosdock button:hover { background-color: rgba(255,255,255,0.38);
+                        box-shadow: inset 0 1px 0 rgba(255,255,255,0.70); }
+#fosdock button:active { background-color: rgba(255,255,255,0.62); transition-duration: 40ms; }
+#fosdock label { color: #1f2630; font-size: 13px; font-weight: 500; }
+#fosdock separator { background-color: rgba(40,50,65,0.20); min-width: 1px; margin: 14px 2px; }
+.dot { background-color: rgba(40,48,60,0); border-radius: 3px; min-width: 4px; min-height: 4px;
+       transition: background-color 220ms ease-out; }
+.dot.on { background-color: rgba(40,48,60,0.62); }
+
+/* ---- popups (calendar, Wi-Fi, sound, control centre) */
+window#fospanel { background-color: rgba(255,255,255,0.30);
+                  background-image: linear-gradient(to bottom, rgba(255,255,255,0.46) 0%, rgba(255,255,255,0.12) 55%, rgba(255,255,255,0.22) 100%);
+                  border-radius: 12px; border: 1px solid rgba(255,255,255,0.78);
+                  box-shadow: inset 0 1px 0 rgba(255,255,255,0.90), inset 0 0 22px rgba(255,255,255,0.18); }
+window#fospanel.noblur { background-color: rgba(246,249,252,0.93); background-image: none; }
+window#fospanel.opaque { background-color: #f3f6fa; background-image: none; }
+#fospanel label { color: #1a2028; font-size: 13px; }
+#fospanel button { background-image: none; background-color: rgba(255,255,255,0.40);
+                   border: 1px solid rgba(255,255,255,0.65); box-shadow: inset 0 1px 0 rgba(255,255,255,0.60);
+                   border-radius: 8px; color: #1a2028; min-height: 28px; padding: 0 10px;
+                   transition: background-color 140ms ease-out; }
+#fospanel button:hover { background-color: rgba(255,255,255,0.70); }
+#fospanel button:checked { background-color: rgba(255,255,255,0.88); }
+#fospanel trough { background-color: rgba(30,40,55,0.14); border: none; min-height: 6px; border-radius: 3px; }
+#fospanel highlight { background-color: #4f8cf0; border-radius: 3px; }
+#fospanel slider { background-color: #ffffff; border: 1px solid rgba(0,0,0,0.16); border-radius: 50%;
+                   min-width: 18px; min-height: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.20); }
+#fospanel separator { background-color: rgba(60,70,85,0.16); min-height: 1px; }
+#fospanel calendar { background-color: transparent; color: #1a2028; border: none; }
+#fospanel calendar:selected { background-color: #4f8cf0; color: #ffffff; border-radius: 6px; }
+
+/* ---- app launcher: full-screen frosted sheet */
+window#foslauncher { background-color: rgba(240,245,251,0.34);
+                     background-image: linear-gradient(to bottom, rgba(255,255,255,0.30), rgba(255,255,255,0.06)); }
+window#foslauncher.noblur { background-color: rgba(238,243,249,0.90); background-image: none; }
+window#foslauncher.opaque { background-color: #eef2f7; background-image: none; }
+#foslauncher scrolledwindow, #foslauncher viewport, #foslauncher flowbox { background-color: transparent; }
+#foslauncher entry { border-radius: 10px; min-height: 34px; padding: 0 12px; color: #1a2028;
+                     background-color: rgba(255,255,255,0.50); border: 1px solid rgba(255,255,255,0.75);
+                     box-shadow: inset 0 1px 0 rgba(255,255,255,0.70); }
+#foslauncher flowboxchild, #foslauncher flowboxchild:selected { background: none; padding: 0; }
+#foslauncher flowbox button { background: none; background-image: none; border: none; box-shadow: none;
+                              border-radius: 14px; padding: 12px 8px; transition: background-color 150ms ease-out; }
+#foslauncher flowbox button:hover, #foslauncher flowbox button:focus
+                     { background-color: rgba(255,255,255,0.55); }
+#launcher-close { background-image: none; background-color: rgba(255,255,255,0.50);
+                  border: 1px solid rgba(255,255,255,0.75); border-radius: 18px; min-width: 24px; min-height: 24px; }
+#foslauncher label { color: #1a2028; font-size: 12px; }
+
+/* ---- right-click menus: the toplevel must stay transparent so the rounded corners are clean */
+window.popup, window.popup.background, .popup { background-color: transparent; background-image: none;
+                                                border: none; box-shadow: none; }
+menu, .menu, .context-menu { background-color: rgba(252,253,255,0.62);
+                             background-image: linear-gradient(to bottom, rgba(255,255,255,0.45), rgba(255,255,255,0.10));
+                             background-clip: padding-box; border-radius: 10px; padding: 5px;
+                             border: 1px solid rgba(255,255,255,0.80);
+                             box-shadow: inset 0 1px 0 rgba(255,255,255,0.90); }
+menuitem { border-radius: 7px; padding: 6px 12px; color: #1a2028; background-image: none;
+            transition: background-color 90ms ease-out; }
+menuitem:hover { background-color: #4f8cf0; color: #ffffff; }
+menuitem label { color: inherit; }
+menu separator, .menu separator { background-color: rgba(60,70,85,0.18); min-height: 1px; margin: 4px 8px; }
+
+/* ---- motion switched off (Settings > Appearance > Animations, or no compositor) */
+window.nomotion button, window.nomotion entry, window.nomotion .dot { transition: none; }
+
+/* ---- tooltips */
+tooltip, tooltip.background { background-color: rgba(252,253,255,0.78); background-image: none;
+                              border-radius: 10px; border: 1px solid rgba(255,255,255,0.85); box-shadow: none; padding: 2px 4px; }
+tooltip label, tooltip * { color: #1a2028; font-size: 12px; background: none; }
+"""
+
+
+def primary_geometry():
+    disp = Gdk.Display.get_default()
+    mon = disp.get_primary_monitor() or disp.get_monitor(0)
+    return mon.get_geometry()
+
+
+def blur_active():
+    """True when picom is running the frosted-glass (blur) config."""
+    return fc.run(["pgrep", "-f", "picom-blur"], timeout=3).returncode == 0
+
+
+BLUR = False   # set in Shell.do_command_line
+
+DARK = False
+DARK_CSS = b"""
+/* ---- dark theme: same shapes as the light one, night colours (loaded on top by Shell.sync_theme) */
+window#fosdock { background-color: rgba(20,24,32,0.42);
+                 background-image: linear-gradient(to bottom, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.02) 46%, rgba(255,255,255,0.05) 100%);
+                 border: 1px solid rgba(255,255,255,0.16);
+                 box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -1px 0 rgba(255,255,255,0.06),
+                             inset 0 0 22px rgba(255,255,255,0.04); }
+window#fosdock.noblur { background-color: rgba(28,32,40,0.90); background-image: none; }
+window#fosdock.opaque { background-color: #1c2128; background-image: none; }
+#fosdock button:hover { background-color: rgba(255,255,255,0.14); box-shadow: inset 0 1px 0 rgba(255,255,255,0.16); }
+#fosdock button:active { background-color: rgba(255,255,255,0.24); }
+#fosdock label { color: #e9eef5; }
+#fosdock image { color: #e9eef5; }
+#fosdock separator { background-color: rgba(255,255,255,0.20); }
+.dot.on { background-color: rgba(235,240,248,0.85); }
+
+window#fospanel { background-color: rgba(22,26,34,0.52);
+                  background-image: linear-gradient(to bottom, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.02) 55%, rgba(255,255,255,0.05) 100%);
+                  border: 1px solid rgba(255,255,255,0.16);
+                  box-shadow: inset 0 1px 0 rgba(255,255,255,0.20), inset 0 0 22px rgba(255,255,255,0.04); }
+window#fospanel.noblur { background-color: rgba(30,35,44,0.95); background-image: none; }
+window#fospanel.opaque { background-color: #1f242c; background-image: none; }
+#fospanel label { color: #e9eef5; }
+#fospanel image { color: #e9eef5; }
+#fospanel button { background-color: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.16);
+                   box-shadow: inset 0 1px 0 rgba(255,255,255,0.10); color: #e9eef5; }
+#fospanel button:hover { background-color: rgba(255,255,255,0.20); }
+#fospanel button:checked { background-color: rgba(255,255,255,0.30); }
+#fospanel trough { background-color: rgba(255,255,255,0.18); }
+#fospanel separator { background-color: rgba(255,255,255,0.16); }
+#fospanel calendar { color: #e9eef5; }
+
+window#foslauncher { background-color: rgba(14,18,26,0.50);
+                     background-image: linear-gradient(to bottom, rgba(255,255,255,0.08), rgba(255,255,255,0.01)); }
+window#foslauncher.noblur { background-color: rgba(20,24,32,0.93); background-image: none; }
+window#foslauncher.opaque { background-color: #181c23; background-image: none; }
+#foslauncher entry { color: #e9eef5; background-color: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.20);
+                     box-shadow: inset 0 1px 0 rgba(255,255,255,0.10); }
+#foslauncher flowbox button:hover, #foslauncher flowbox button:focus { background-color: rgba(255,255,255,0.14); }
+#launcher-close { background-color: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); color: #e9eef5; }
+#foslauncher label { color: #e9eef5; }
+
+menu, .menu, .context-menu { background-color: rgba(30,35,44,0.78);
+                             background-image: linear-gradient(to bottom, rgba(255,255,255,0.10), rgba(255,255,255,0.02));
+                             border: 1px solid rgba(255,255,255,0.16); box-shadow: inset 0 1px 0 rgba(255,255,255,0.14); }
+menuitem { color: #e9eef5; }
+menu separator, .menu separator { background-color: rgba(255,255,255,0.16); }
+tooltip, tooltip.background { background-color: rgba(34,39,48,0.92); border: 1px solid rgba(255,255,255,0.16); }
+tooltip label, tooltip * { color: #e9eef5; }
+"""
+
+
+
+def rgba_setup(win):
+    scr = win.get_screen()
+    vis = scr.get_rgba_visual()
+    ok = bool(vis) and scr.is_composited()
+    ctx = win.get_style_context()
+    if ok:
+        win.set_visual(vis)
+        if not BLUR:
+            ctx.add_class("noblur")
+    else:
+        ctx.add_class("opaque")
+    if not fc.motion_enabled(win):
+        ctx.add_class("nomotion")
+    return ok
+
+
+def glass_menu(menu):
+    """Give a right-click menu a transparent (RGBA) window so its rounded corners are not black.
+    Must run before the menu is first shown, because a window cannot change visual once mapped."""
+    tl = menu.get_toplevel()
+    scr = tl.get_screen() or Gdk.Screen.get_default()
+    vis = scr.get_rgba_visual()
+    if vis is not None and scr.is_composited():
+        tl.set_visual(vis)
+    return menu
+
+
+# ------------------------------------------------------------------ pinned apps
+CONF_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "fos")
+DOCK_FILE = os.path.join(CONF_DIR, "dock.json")
+FOS_CLASSES = {"fosdock", "fospanel", "foslauncher", "fossetup", "fos-dock", "fos-panel", "fos-launcher"}
+
+
+def default_pins():
+    return [{"name": n, "icon": i, "cmd": list(c), "hints": list(h)} for n, i, c, h in APPS]
+
+
+def load_pins():
+    """Pinned apps from ~/.config/fos/dock.json; the built-in set until the user changes the dock.
+    An empty list is a valid choice (everything unpinned), so only a missing file means 'defaults'."""
+    try:
+        with open(DOCK_FILE) as f:
+            data = json.load(f)
+        pins = [p for p in data.get("pins", []) if isinstance(p, dict) and (p.get("cmd") or p.get("desktop"))]
+        for p in pins:
+            p.setdefault("name", (p.get("cmd") or ["App"])[0])
+            p["hints"] = [str(h).lower() for h in p.get("hints", [])]
+        return pins
+    except (OSError, ValueError, AttributeError):
+        return default_pins()
+
+
+def save_pins(pins):
+    try:
+        os.makedirs(CONF_DIR, exist_ok=True)
+        tmp = DOCK_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"pins": pins}, f, indent=1)
+        os.replace(tmp, DOCK_FILE)
+    except OSError as e:
+        print("cannot save dock layout:", e, file=sys.stderr)
+
+
+def same_app(a, b):
+    return bool(set(a.get("hints", [])) & set(b.get("hints", []))) or \
+        (bool(a.get("cmd")) and a.get("cmd") == b.get("cmd")) or \
+        (bool(a.get("desktop")) and a.get("desktop") == b.get("desktop"))
+
+
+def entry_from_appinfo(a):
+    """Dock entry for a launcher app (Gio.AppInfo)."""
+    if not isinstance(a, Gio.DesktopAppInfo):
+        return None
+    try:
+        argv = [t for t in shlex.split(a.get_commandline() or "") if not t.startswith("%")]
+    except ValueError:
+        argv = []
+    ident = (a.get_id() or "").lower()
+    if ident.endswith(".desktop"):
+        ident = ident[:-8]
+    exe = os.path.basename(a.get_executable() or "").lower()
+    hints = [h for h in ((a.get_startup_wm_class() or "").lower(), exe, ident) if h]
+    icon = a.get_icon()
+    return {"name": a.get_display_name(), "icon": (icon.to_string() if icon else None) or "application-x-executable",
+            "cmd": argv, "desktop": a.get_id(), "hints": hints}
+
+
+def entry_for_window(w):
+    """Dock entry for a running window that is not pinned (so it can be pinned from the dock)."""
+    names = [n for n in ((w.get_class_group_name() or "").lower(), (w.get_class_instance_name() or "").lower()) if n]
+    for a in Gio.AppInfo.get_all():
+        e = entry_from_appinfo(a)
+        if e and set(e["hints"]) & set(names):
+            e["hints"] = sorted(set(e["hints"]) | set(names))
+            return e
+    cmd = []
+    try:
+        with open(f"/proc/{w.get_pid()}/cmdline", "rb") as f:
+            cmd = [t.decode(errors="replace") for t in f.read().split(b"\0") if t]
+    except (OSError, ValueError):
+        pass
+    return {"name": w.get_class_group_name() or w.get_name() or "App", "icon": None, "cmd": cmd, "hints": names}
+
+
+def entry_image(entry, window=None):
+    """Dock icon: our own SVGs, any icon name/path, or the window's own icon as the last resort."""
+    icon = entry.get("icon")
+    if icon:
+        svg = f"{fc.APP_ICON_DIR}/{icon}.svg"
+        if os.path.isfile(svg):
+            return fc.image(svg, ICON)
+        if os.path.isabs(icon) and os.path.isfile(icon):
+            return fc.image(icon, ICON)
+        img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+        img.set_pixel_size(ICON)
+        return img
+    pb = window.get_icon() if window is not None else None
+    if pb is not None:
+        pb = pb.scale_simple(ICON, ICON, GdkPixbuf.InterpType.BILINEAR)
+        return Gtk.Image.new_from_pixbuf(pb)
+    img = Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+    img.set_pixel_size(ICON)
+    return img
+
+
+class GlassPopup(Gtk.Window):
+    """Frosted popup above the dock. A separate X window, so it is never clipped by the 62 px dock."""
+
+    def __init__(self, shell, key, anchor, content):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.shell, self.key = shell, key
+        self.closing = self.grabbed = False
+        self.anim = None
+        self.set_wmclass("fos-panel", "FosPanel")
+        self.set_name("fospanel")
+        self.set_decorated(False)
+        self.set_skip_taskbar_hint(True); self.set_skip_pager_hint(True)
+        self.set_resizable(False)
+        rgba_setup(self)
+        content.set_margin_top(14); content.set_margin_bottom(14)
+        content.set_margin_start(16); content.set_margin_end(16)
+        self.add(content)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.KEY_PRESS_MASK)
+        self.connect("button-press-event", self._press)
+        self.connect("key-press-event", self._key)
+        content.show_all()
+
+        # position: centred over the anchor, bottom edge just above the dock
+        g = primary_geometry()
+        top = anchor.get_toplevel()
+        ax, ay = anchor.translate_coordinates(top, 0, 0) or (0, 0)
+        _o, ox, oy = top.get_window().get_origin()
+        cx = ox + ax + anchor.get_allocated_width() // 2
+        _min, nat = self.get_preferred_size()
+        x = max(g.x + MARGIN, min(cx - nat.width // 2, g.x + g.width - nat.width - MARGIN))
+        y = g.y + g.height - MARGIN - DOCK_H - nat.height - 8
+        self.fx = fc.motion_enabled(self)
+        if self.fx:     # fade in while gliding up a few pixels
+            fc.set_opacity_q(self, 0.0)
+            self.move(x, y + POP_RISE)
+        else:
+            self.move(x, y)
+        self.show()
+        if self.fx:
+            self.anim = fc.fade_window(self, 0.0, 1.0, 110, pos=(x, y), rise=POP_RISE)
+        GLib.idle_add(self._grab)
+
+    def _grab(self):
+        gw = self.get_window()
+        if self.closing or gw is None:
+            return False
+        seat = Gdk.Display.get_default().get_default_seat()
+        try:
+            st = seat.grab(gw, Gdk.SeatCapabilities.ALL, True, None, None, None, None)
+        except TypeError:
+            st = seat.grab(gw, Gdk.SeatCapabilities.ALL, True, None, None, None)
+        self.grabbed = (st == Gdk.GrabStatus.SUCCESS)
+        return False
+
+    def _press(self, _w, ev):
+        gw = self.get_window()
+        _o, ox, oy = gw.get_origin()
+        inside = ox <= ev.x_root < ox + self.get_allocated_width() and oy <= ev.y_root < oy + self.get_allocated_height()
+        if not inside:
+            self.close()
+        return False
+
+    def _key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            self.close(); return True
+        return False
+
+    def close(self):
+        if self.closing:
+            return
+        self.closing = True
+        if self.anim:
+            self.anim.cancel()
+        if self.grabbed:
+            Gdk.Display.get_default().get_default_seat().ungrab()
+        self.shell.popup_closed(self)      # state is released at once; only the fade-out lingers
+        if self.fx and self.get_window() is not None:
+            self.anim = fc.fade_window(self, self.get_opacity(), 0.0, 70, ease=fc.ease_in, done=self.destroy)
+        else:
+            self.destroy()
+
+
+class DockItem(Gtk.Box):
+    def __init__(self, shell, entry, pinned=True):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.shell, self.entry, self.pinned = shell, entry, pinned
+        self.hints = set(entry.get("hints", []))
+        self.btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE, tooltip_text=entry.get("name", ""))
+        w = None if pinned else (self.windows() or [None])[0]
+        self.btn.add(entry_image(entry, w))
+        self.btn.connect("clicked", lambda *_: self.activate())
+        self.btn.connect("button-press-event", self._press)
+        self.dot = Gtk.Box(halign=Gtk.Align.CENTER)
+        self.dot.get_style_context().add_class("dot")
+        self._running = self._launching = False
+        self.pack_start(self.btn, False, False, 0)
+        self.pack_start(self.dot, False, False, 0)
+
+    def windows(self):
+        out = []
+        for w in self.shell.wnck.get_windows():
+            if w.get_window_type() != Wnck.WindowType.NORMAL:
+                continue
+            names = {(w.get_class_group_name() or "").lower(), (w.get_class_instance_name() or "").lower()}
+            if names & self.hints:
+                out.append(w)
+        return out
+
+    def set_running(self, on):
+        self._running = on
+        self._sync_dot()
+
+    def _sync_dot(self):
+        ctx = self.dot.get_style_context()
+        if self._running or self._launching:
+            ctx.add_class("on")         # the CSS transition fades it in and out
+        else:
+            ctx.remove_class("on")
+
+    def begin_launch(self):
+        """Pulse the running dot until the app's window shows up (max 10 s). Only a 4x4 px widget redraws."""
+        if self._launching or not fc.motion_enabled(self.dot):
+            return
+        self._launching = True
+        self._sync_dot()
+        st = {"t0": None, "chk": 0.0}
+
+        def end():
+            self._launching = False
+            self.dot.set_opacity(1)
+            self._sync_dot()
+            return GLib.SOURCE_REMOVE
+
+        def tick(w, clock):
+            now = clock.get_frame_time()
+            if st["t0"] is None:
+                st["t0"] = now
+            el = (now - st["t0"]) / 1e6
+            if el - st["chk"] >= 0.3:       # window lookup a few times a second, not every frame
+                st["chk"] = el
+                if el > 10 or self.windows():
+                    return end()
+            w.set_opacity(0.55 + 0.45 * math.sin(el * 2 * math.pi))
+            return GLib.SOURCE_CONTINUE
+        self.dot.add_tick_callback(tick)
+
+    def _press(self, _b, ev):
+        if ev.button == 3:
+            self.context_menu(ev)
+            return True
+        return False
+
+    def context_menu(self, ev):
+        wins = self.windows()
+        now = Gtk.get_current_event_time() or int(time.time())
+        menu = glass_menu(Gtk.Menu())
+        def add(label, fn):
+            it = Gtk.MenuItem(label=label)
+            it.connect("activate", lambda *_: fn())
+            menu.append(it)
+        add("Show" if wins else "Open", self.show_window)
+        add("New Window", lambda: self.shell.launch(self.entry))
+        if wins:
+            menu.append(Gtk.SeparatorMenuItem())
+            add("Close", lambda: [w.close(now) for w in wins])
+        menu.append(Gtk.SeparatorMenuItem())
+        if self.pinned:
+            add("Remove from Dock", lambda: self.shell.unpin(self.entry))
+        elif self.entry.get("cmd") or self.entry.get("desktop"):
+            add("Keep in Dock", lambda: self.shell.pin(self.entry))
+        menu.show_all()
+        menu.popup_at_widget(self.btn, Gdk.Gravity.NORTH, Gdk.Gravity.SOUTH, ev)
+
+    def show_window(self):
+        self.shell.hide_launcher()
+        wins = self.windows()
+        now = Gtk.get_current_event_time() or int(time.time())
+        if wins:
+            if wins[0].is_minimized():
+                wins[0].unminimize(now)
+            wins[0].activate(now)
+        else:
+            self.shell.launch(self.entry)       # start the process first; feedback after
+            self.begin_launch()
+
+    def activate(self):
+        self.shell.hide_launcher()
+        wins = self.windows()
+        now = Gtk.get_current_event_time() or int(time.time())
+        if wins:
+            w = wins[0]
+            if w.is_active() and not w.is_minimized():
+                w.minimize()
+            else:
+                if w.is_minimized():
+                    w.unminimize(now)
+                w.activate(now)
+        else:
+            self.shell.launch(self.entry)       # start the process first; feedback after
+            self.begin_launch()
+
+
+class Launcher(Gtk.Window):
+    def __init__(self, shell):
+        super().__init__()
+        self.shell = shell
+        self._anim, self._hiding = None, False
+        self._dirty = True      # app list is rebuilt only when installed apps change, not on every open
+        self._apps_watch = Gio.AppInfoMonitor.get()
+        self._apps_watch.connect("changed", lambda *_: setattr(self, "_dirty", True))
+        self.set_wmclass("fos-launcher", "FosLauncher")
+        self.set_name("foslauncher")
+        self.set_decorated(False)          # NB: no set_app_paintable, or GTK skips the CSS glass tint
+        self.set_skip_taskbar_hint(True)
+        rgba_setup(self)
+        g = primary_geometry()
+        self.set_default_size(g.width, g.height - DOCK_H - 2 * MARGIN)
+        self.move(g.x, g.y)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=40)
+        self.entry = Gtk.SearchEntry(placeholder_text="Search apps", halign=Gtk.Align.CENTER, width_chars=36)
+        self.entry.connect("search-changed", lambda *_: self.flow.invalidate_filter())
+        self.entry.connect("activate", self._first)
+        outer.pack_start(self.entry, False, False, 0)
+        self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True, valign=Gtk.Align.START,
+                                max_children_per_line=9, min_children_per_line=3,
+                                halign=Gtk.Align.CENTER, column_spacing=8, row_spacing=8,
+                                margin_start=60, margin_end=60)
+        self.flow.set_filter_func(self._filter)
+        sc = self.sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        sc.add(self.flow)
+        outer.pack_start(sc, True, True, 0)
+        # clicking empty space does nothing; close with the X, Esc or the dock's Apps button
+        close = Gtk.Button.new_from_icon_name("window-close-symbolic", Gtk.IconSize.BUTTON)
+        close.set_name("launcher-close")
+        close.set_halign(Gtk.Align.END); close.set_valign(Gtk.Align.START)
+        close.set_margin_top(14); close.set_margin_end(14)
+        close.set_tooltip_text("Close (Esc)")
+        close.connect("clicked", lambda *_: self.hide())
+        overlay = Gtk.Overlay()
+        overlay.add(outer)
+        overlay.add_overlay(close)
+        self.add(overlay)
+        self.connect("key-press-event", self._key)
+
+    def populate(self):
+        for c in self.flow.get_children():
+            self.flow.remove(c)
+        apps = [a for a in Gio.AppInfo.get_all() if a.should_show() and a.get_id() not in HIDE_IDS]
+        for a in sorted(apps, key=lambda a: a.get_display_name().lower()):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            icon = a.get_icon()
+            img = Gtk.Image.new_from_gicon(icon, Gtk.IconSize.DIALOG) if icon else Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(52)
+            lbl = Gtk.Label(label=a.get_display_name(), wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                            justify=Gtk.Justification.CENTER, lines=2, ellipsize=Pango.EllipsizeMode.END,
+                            width_chars=13, max_width_chars=13)
+            box.pack_start(img, False, False, 0); box.pack_start(lbl, False, False, 0)
+            btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE)
+            btn.add(box)
+            child = Gtk.FlowBoxChild(can_focus=False); child.add(btn); child.app = a
+            btn.connect("clicked", lambda _b, c=child: self._launch(self.flow, c))
+            btn.connect("button-press-event", self._child_press, a)
+            self.flow.add(child)
+        self.flow.show_all()
+
+    def _child_press(self, _w, ev, app):
+        if ev.button != 3:
+            return False
+        entry = entry_from_appinfo(app)
+        if entry is None:
+            return True
+        pinned = any(same_app(entry, p) for p in self.shell.pins)
+        menu = glass_menu(Gtk.Menu())
+        it = Gtk.MenuItem(label="Remove from Dock" if pinned else "Keep in Dock")
+        it.connect("activate", lambda *_: self.shell.unpin(entry) if pinned else self.shell.pin(entry))
+        menu.append(it)
+        menu.show_all()
+        menu.popup_at_pointer(ev)
+        return True
+
+    def _filter(self, child):
+        q = self.entry.get_text().strip().lower()
+        return not q or q in child.app.get_display_name().lower()
+
+    def _first(self, *_):
+        for c in self.flow.get_children():
+            if c.get_child_visible() and self._filter(c):
+                self._launch(self.flow, c); return
+
+    def _launch(self, _fb, child):
+        self.hide()
+        try:
+            child.app.launch([], None)
+        except GLib.Error as e:
+            self.shell.launch_failed(child.app.get_display_name(), e)
+
+    def _key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            self.hide(); return True
+        return False
+
+    def hide(self):
+        """Fade out, then really hide. Every caller (Esc, X, launching an app, the dock) goes through here."""
+        if not self.get_visible() or self._hiding:
+            return
+        if self._anim:
+            self._anim.cancel()
+        if not self.get_mapped() or not fc.motion_enabled(self, BLUR):
+            Gtk.Widget.hide(self)
+            fc.set_opacity_q(self, 1.0)
+            return
+        self._hiding = True
+
+        def fin():
+            self._hiding = False
+            Gtk.Widget.hide(self)
+            fc.set_opacity_q(self, 1.0)
+        self._anim = fc.fade_window(self, self.get_opacity(), 0.0, 80, ease=fc.ease_in, done=fin)
+
+    def toggle(self):
+        if self.get_visible():
+            if self._hiding:            # asked to open again while closing: turn around from where it is
+                self._anim.cancel()
+                self._hiding = False
+                self._anim = fc.fade_window(self, self.get_opacity(), 1.0, 90)
+            else:
+                self.hide()
+            return
+        self.entry.set_text("")
+        if self._dirty:
+            self.populate()
+            self._dirty = False
+        self.sc.get_vadjustment().set_value(0)
+        # the full-screen blurred sheet is the heaviest thing to fade, so without GL it only fades if anim=on
+        fx = fc.motion_enabled(self, BLUR)
+        if fx:
+            fc.set_opacity_q(self, 0.0)
+        self.show_all()
+        self.present()
+        self.entry.grab_focus()
+        if fx:
+            self._anim = fc.fade_window(self, 0.0, 1.0, 120)
+
+
+class Dock(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.shell = app
+        self.set_wmclass("fos-dock", "FosDock")
+        self.set_name("fosdock")
+        self.set_title("fos-dock")
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.set_decorated(False)          # NB: no set_app_paintable, or GTK skips the CSS glass tint
+        self.set_skip_taskbar_hint(True); self.set_skip_pager_hint(True)
+        self.stick()
+        rgba_setup(self)
+
+        g = primary_geometry()
+        self.geo = g
+        self.width = g.width - 2 * MARGIN
+        self.set_size_request(self.width, DOCK_H)
+        self.set_default_size(self.width, DOCK_H)
+        self.base = (g.x + MARGIN, g.y + g.height - MARGIN - DOCK_H)
+        self.move(*self.base)
+        self.set_resizable(False)
+        # at login the dock fades in and glides up; it starts invisible and intro() runs once it is mapped
+        self._intro = fc.motion_enabled(self, BLUR)
+        if self._intro:
+            fc.set_opacity_q(self, 0.0)
+            self.move(self.base[0], self.base[1] + DOCK_RISE)
+
+        self.wnck = Wnck.Screen.get_default()
+        self.wnck.force_update()
+        app.wnck = self.wnck  # DockItem looks windows up through the app
+        global ICON
+        ICON = fc.load_prefs()["dock_icon"]
+
+        bar = Gtk.Box()
+        left = Gtk.Box(valign=Gtk.Align.CENTER)
+        ring = Gtk.Button(relief=Gtk.ReliefStyle.NONE, tooltip_text="Apps")
+        ring.add(fc.image(f"{fc.UI_DIR}/ring.svg", 30))
+        ring.connect("clicked", lambda *_: app.toggle_launcher())
+        left.pack_start(ring, False, False, 0)
+
+        self.center = center = Gtk.Box(spacing=14, valign=Gtk.Align.CENTER)
+        self.items, self._extra_keys = [], None
+
+        right = Gtk.Box(spacing=10, valign=Gtk.Align.CENTER)
+        self.clock = Gtk.Button(relief=Gtk.ReliefStyle.NONE, label="")
+        self.clock.connect("clicked", lambda b: app.open_popup("cal", b, self._calendar_panel))
+        self.net = Gtk.Image()
+        self.net_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE); self.net_btn.add(self.net)
+        self.net_btn.connect("clicked", lambda b: app.open_popup("wifi", b, self._wifi_panel))
+        self.bat_img = Gtk.Image(); self.bat_lbl = Gtk.Label()
+        self.bat_box = Gtk.Box(spacing=4)
+        self.bat_box.pack_start(self.bat_img, False, False, 0); self.bat_box.pack_start(self.bat_lbl, False, False, 0)
+        self.vol = Gtk.Image()
+        self.vol_btn = Gtk.Button(relief=Gtk.ReliefStyle.NONE); self.vol_btn.add(self.vol)
+        self.vol_btn.connect("clicked", lambda b: app.open_popup("vol", b, self._volume_panel))
+        ctl = Gtk.Button(relief=Gtk.ReliefStyle.NONE, tooltip_text="Control Centre")
+        ctl.add(fc.image(f"{fc.UI_DIR}/controls.svg", 22))
+        ctl.connect("clicked", lambda b: app.open_popup("ctl", b, self._control_centre_panel))
+        self.ctl = ctl
+        right.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+        for wdg in (self.clock, self.net_btn, self.bat_box, self.vol_btn, ctl):
+            right.pack_start(wdg, False, False, 0)
+
+        bar.pack_start(left, False, False, 14)
+        bar.pack_end(right, False, False, 16)
+        bar.set_center_widget(center)
+        self.add(bar)
+
+        # a window's class is not always known the instant it opens, so look again a moment later
+        later = lambda *_: (GLib.timeout_add(300, lambda: (self.refresh_running(), False)[1]), None)[1]
+        self.wnck.connect("window-opened", later)
+        self.wnck.connect("window-closed", later)
+        self.connect("realize", lambda *_: GLib.idle_add(self.set_struts))
+        self.refresh_running(force=True)
+        self.tick(); self.poll()
+        # pick up "Reset dock" from Settings
+        self.pins_file = Gio.File.new_for_path(DOCK_FILE)
+        self.pins_watch = self.pins_file.monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.pins_watch.connect("changed", self._pins_changed)
+        GLib.timeout_add_seconds(2, self.tick)
+        GLib.timeout_add_seconds(6, self.poll)
+
+    def intro(self):
+        if self._intro:
+            self._intro = False
+            fc.fade_window(self, 0.0, 1.0, 320, pos=self.base, rise=DOCK_RISE)
+
+    def _pins_changed(self, *_):
+        pins = load_pins()
+        if pins != self.shell.pins:
+            self.shell.pins = pins
+            self.shell._redock()
+
+    # reserve screen space so maximised windows stop above the dock
+    def set_struts(self):
+        xid = self.get_window().get_xid()
+        bottom = DOCK_H + 2 * MARGIN
+        x0, x1 = self.geo.x + MARGIN, self.geo.x + self.geo.width - MARGIN - 1
+        val = f"0,0,0,{bottom},0,0,0,0,0,0,{x0},{x1}"
+        fc.run(["xprop", "-id", str(xid), "-f", "_NET_WM_STRUT_PARTIAL", "32c", "-set", "_NET_WM_STRUT_PARTIAL", val])
+        fc.run(["xprop", "-id", str(xid), "-f", "_NET_WM_STRUT", "32c", "-set", "_NET_WM_STRUT", f"0,0,0,{bottom}"])
+        return False
+
+    def _extras(self):
+        """Running apps that are not pinned: [(key, entry)], one per window class."""
+        pins, seen, out = self.shell.pins, set(), []
+        for w in self.wnck.get_windows():
+            if w.get_window_type() != Wnck.WindowType.NORMAL:
+                continue
+            grp, inst = (w.get_class_group_name() or "").lower(), (w.get_class_instance_name() or "").lower()
+            names = {n for n in (grp, inst) if n}
+            key = grp or inst
+            if not key or names & FOS_CLASSES or key in seen:
+                continue
+            if any(names & set(p.get("hints", [])) for p in pins):
+                continue
+            seen.add(key)
+            out.append((key, w))
+        return out
+
+    def refresh_running(self, force=False):
+        extras = self._extras()
+        keys = [k for k, _w in extras]
+        if force or keys != self._extra_keys:
+            self._extra_keys = keys
+            self.rebuild(extras)
+        for it in self.items:
+            it.set_running(bool(it.windows()))
+
+    def rebuild(self, extras):
+        """Pinned apps, then a divider and the running apps that are not pinned."""
+        for c in self.center.get_children():
+            self.center.remove(c); c.destroy()
+        self.items = [DockItem(self.shell, e, True) for e in self.shell.pins]
+        for it in self.items:
+            self.center.pack_start(it, False, False, 0)
+        if extras and self.items:
+            self.center.pack_start(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL), False, False, 0)
+        for _k, w in extras:
+            it = DockItem(self.shell, entry_for_window(w), False)
+            self.items.append(it)
+            self.center.pack_start(it, False, False, 0)
+        self.center.show_all()
+        self.center.queue_resize()
+        self.queue_draw()
+
+    def tick(self):
+        global ICON
+        prefs = fc.load_prefs()
+        size = prefs["dock_icon"]
+        if size != ICON:
+            ICON = size
+            self.rebuild(self._extras())
+            for it in self.items:
+                it.set_running(bool(it.windows()))
+        self.shell.sync_theme(prefs["theme"] == "dark")      # Settings changed the theme: restyle live
+        t = fc.fmt_time(fc.clock_format(prefs))
+        if self.clock.get_label() != t:
+            self.clock.set_label(t)
+        return True
+
+    def poll(self):
+        def work():
+            return fc.net_status(), fc.get_volume(), fc.battery()
+        in_thread = fc.in_thread
+        in_thread(work, self._apply_status)
+        self.refresh_running()
+        return True
+
+    def _apply_status(self, res):
+        net, (vol, muted), bat = res
+        icon = {"wifi": "wifi", "ethernet": "ethernet", "none": "wifi-off"}[net["kind"]]
+        self.net.set_from_pixbuf(fc.pixbuf(f"{fc.UI_DIR}/{icon}.svg", 20))
+        self.net.set_tooltip_text(net["name"] or "Not connected")
+        self.vol.set_from_pixbuf(fc.pixbuf(f"{fc.UI_DIR}/{'volume-muted' if muted or vol == 0 else 'volume'}.svg", 20))
+        if bat is None:
+            self.bat_box.hide(); self.bat_box.set_no_show_all(True)
+        else:
+            pct, charging = bat
+            self.bat_box.set_no_show_all(False); self.bat_box.show_all()
+            self.bat_img.set_from_pixbuf(self._battery_pixbuf(pct, charging))
+            self.bat_lbl.set_text(f"{pct}%")
+
+    @staticmethod
+    def _battery_pixbuf(pct, charging):
+        fill = max(2, int(16 * pct / 100))
+        base = "#dfe5ee" if DARK else "#3a404a"
+        colour = "#2fa84f" if charging else ("#e5484d" if pct <= 15 else base)
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="26" height="14" viewBox="0 0 26 14">'
+               f'<rect x="1" y="1" width="20" height="12" rx="3" fill="none" stroke="{base}" stroke-width="1.4" opacity=".7"/>'
+               f'<rect x="3" y="3" width="{fill}" height="8" rx="1.5" fill="{colour}"/>'
+               f'<rect x="22.2" y="4.5" width="2" height="5" rx="1" fill="{base}" opacity=".7"/></svg>')
+        ld = GdkPixbuf.PixbufLoader.new_with_type("svg")
+        ld.write(svg.encode()); ld.close()
+        return ld.get_pixbuf()
+
+    # ---- glass panels (built fresh each time they open, so values are current)
+    def _calendar_panel(self):
+        return fc.EnglishCalendar()
+
+    def _wifi_panel(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, width_request=260)
+        st = fc.net_status()
+        head = Gtk.Box(spacing=8)
+        head.pack_start(Gtk.Label(label="Wi-Fi", xalign=0), True, True, 0)
+        sw = Gtk.Switch(active=fc.wifi_enabled(), valign=Gtk.Align.CENTER)
+        sw.connect("notify::active", lambda s, _: fc.in_thread(lambda: fc.set_wifi(s.get_active())))
+        head.pack_end(sw, False, False, 0)
+        box.pack_start(head, False, False, 0)
+        if st["kind"] == "wifi":
+            line = f"Connected to {st['name']}"
+        elif st["kind"] == "ethernet":
+            line = "Using wired connection"
+        else:
+            line = "Not connected"
+        box.pack_start(Gtk.Label(label=line, xalign=0, wrap=True, max_width_chars=30), False, False, 0)
+        box.pack_start(Gtk.Label(label=f"Wired: {st['wired']}", xalign=0), False, False, 0)
+        more = Gtk.Button(label="Wi-Fi settings…")
+        more.connect("clicked", lambda *_: (self.shell.close_popup(), self.shell.spawn(["fos-settings", "--page", "network"])))
+        box.pack_start(more, False, False, 0)
+        return box
+
+    def _volume_panel(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, width_request=260)
+        box.pack_start(Gtk.Label(label="Sound", xalign=0), False, False, 0)
+        vol, muted = fc.get_volume()
+        row = Gtk.Box(spacing=10)
+        vs = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        vs.set_value(vol); vs.set_draw_value(False)
+        vs.connect("value-changed", lambda s: fc.in_thread(lambda v=s.get_value(): fc.set_volume(v)))
+        mute = Gtk.ToggleButton(label="Mute", active=muted)
+        mute.connect("toggled", lambda *_: fc.in_thread(fc.toggle_mute))
+        row.pack_start(vs, True, True, 0); row.pack_start(mute, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        more = Gtk.Button(label="Sound settings…")
+        more.connect("clicked", lambda *_: (self.shell.close_popup(), self.shell.spawn(["pavucontrol"])))
+        box.pack_start(more, False, False, 0)
+        return box
+
+    def _control_centre_panel(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, width_request=290)
+
+        net = Gtk.Box(spacing=8)
+        net.pack_start(Gtk.Label(label="Wi-Fi", xalign=0), True, True, 0)
+        sw = Gtk.Switch(active=fc.wifi_enabled())
+        sw.connect("notify::active", lambda s, _: fc.in_thread(lambda: fc.set_wifi(s.get_active())))
+        net.pack_end(sw, False, False, 0)
+        box.pack_start(net, False, False, 0)
+        more = Gtk.Button(label="Network settings…")
+        more.connect("clicked", lambda *_: (self.shell.close_popup(), self.shell.spawn(["fos-settings", "--page", "network"])))
+        box.pack_start(more, False, False, 0)
+
+        vol, muted = fc.get_volume()
+        box.pack_start(Gtk.Label(label="Sound", xalign=0), False, False, 0)
+        row = Gtk.Box(spacing=8)
+        vs = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        vs.set_value(vol); vs.set_draw_value(False)
+        vs.connect("value-changed", lambda s: fc.in_thread(lambda v=s.get_value(): fc.set_volume(v)))
+        mute = Gtk.ToggleButton(label="Mute", active=muted)
+        mute.connect("toggled", lambda *_: fc.in_thread(fc.toggle_mute))
+        row.pack_start(vs, True, True, 0); row.pack_start(mute, False, False, 0)
+        box.pack_start(row, False, False, 0)
+
+        if fc.has_backlight():
+            box.pack_start(Gtk.Label(label="Brightness", xalign=0), False, False, 0)
+            bs = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 1)
+            bs.set_value(fc.get_brightness()); bs.set_draw_value(False)
+            bs.connect("value-changed", lambda s: fc.in_thread(lambda v=s.get_value(): fc.set_brightness(v)))
+            box.pack_start(bs, False, False, 0)
+
+        box.pack_start(Gtk.Separator(), False, False, 0)
+        pw = Gtk.Box(spacing=6, homogeneous=True)
+        for label, cmd in (("Log out", ["openbox", "--exit"]), ("Restart", ["systemctl", "reboot"]),
+                           ("Shut down", ["systemctl", "poweroff"])):
+            b = Gtk.Button(label=label)
+            b.connect("clicked", lambda _b, c=cmd: (self.shell.close_popup(), self.shell.spawn(c)))
+            pw.pack_start(b, True, True, 0)
+        box.pack_start(pw, False, False, 0)
+        return box
+
+
+class Shell(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.fos.Shell", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.dock = None
+        self.launcher = None
+        self.popup = None
+        self.pins = load_pins()
+        self._closed_key, self._closed_at = None, 0.0
+
+    def open_popup(self, key, anchor, build):
+        if self.popup is not None:
+            same = self.popup.key == key
+            self.popup.close()
+            if same:
+                return
+        elif key == self._closed_key and time.monotonic() - self._closed_at < 0.4:
+            return      # the press that closed it is the same click that would reopen it
+        self.popup = GlassPopup(self, key, anchor, build())
+
+    def close_popup(self):
+        if self.popup is not None:
+            self.popup.close()
+
+    def popup_closed(self, popup):
+        if self.popup is popup:
+            self.popup = None
+        self._closed_key, self._closed_at = popup.key, time.monotonic()
+
+    def toggle_launcher(self):
+        # built on first use on small machines (saves RAM); machines with 1.4 GB+ build it shortly after login
+        if self.launcher is None:
+            self.launcher = Launcher(self)
+        self.launcher.toggle()
+
+    def _prewarm_launcher(self):
+        if self.launcher is None:
+            self.launcher = Launcher(self)
+            self.launcher.populate()
+            self.launcher._dirty = False
+        return False
+
+    def _redock(self):
+        # wait for the context menu to finish closing: rebuilding the dock under an open menu leaves stale pixels
+        GLib.timeout_add(120, lambda: (self.dock.refresh_running(force=True), False)[1])
+
+    def pin(self, entry):
+        if not any(same_app(entry, p) for p in self.pins):
+            self.pins.append(dict(entry))
+            save_pins(self.pins)
+        if self.dock:
+            self._redock()
+
+    def unpin(self, entry):
+        self.pins = [p for p in self.pins if not same_app(entry, p)]
+        save_pins(self.pins)
+        if self.dock:
+            self._redock()
+
+    def hide_launcher(self):
+        if self.launcher is not None:
+            self.launcher.hide()
+
+    def launch_failed(self, name, error):
+        print("launch failed:", name, error, file=sys.stderr)
+        self.hide_launcher()
+        dlg = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                text=f"Could not open {name}", secondary_text=str(error))
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.show_all()
+
+    def launch(self, entry):
+        self.hide_launcher()
+        if entry.get("desktop"):
+            info = Gio.DesktopAppInfo.new(entry["desktop"])
+            if info is not None:
+                try:
+                    info.launch([], None)
+                    return
+                except GLib.Error as e:
+                    print("launch failed:", e, file=sys.stderr)
+        if entry.get("cmd"):
+            self.spawn(entry["cmd"])
+
+    _dark, _dark_prov = None, None
+
+    def sync_theme(self, dark):
+        """Switch the shell between light and dark without a restart."""
+        global DARK
+        if dark == self._dark:
+            return
+        self._dark = DARK = dark
+        scr = Gdk.Screen.get_default()
+        try:
+            Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", dark)
+        except Exception:
+            pass
+        if self._dark_prov:
+            Gtk.StyleContext.remove_provider_for_screen(scr, self._dark_prov)
+            self._dark_prov = None
+        if dark:
+            self._dark_prov = Gtk.CssProvider()
+            self._dark_prov.load_from_data(DARK_CSS)
+            Gtk.StyleContext.add_provider_for_screen(scr, self._dark_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+    def spawn(self, cmd):
+        try:
+            # keep what apps print, so a program that dies on start can be diagnosed
+            log_dir = os.path.expanduser("~/.cache/fos")
+            os.makedirs(log_dir, exist_ok=True)
+            with open(os.path.join(log_dir, "apps.log"), "a") as log:
+                subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=log)
+        except OSError as e:
+            self.launch_failed(cmd[0], e)
+
+    def do_command_line(self, cl):
+        args = cl.get_arguments()[1:]
+        if self.dock is None:
+            global BLUR
+            BLUR = blur_active()
+            prov = Gtk.CssProvider(); prov.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.sync_theme(fc.load_prefs()["theme"] == "dark")
+            self.dock = Dock(self)
+            self.dock.show_all()
+            self.dock.bat_box.set_no_show_all(True)
+            self.dock.intro()
+            if fc.mem_total_mb() >= 1400:
+                GLib.timeout_add(2500, self._prewarm_launcher)
+        if "--launcher" in args:
+            self.toggle_launcher()
+        return 0
+
+
+if __name__ == "__main__":
+    from gi.repository import GdkPixbuf  # noqa: F401  (used by battery icon)
+    sys.exit(Shell().run(sys.argv))

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Feather OS: a few seconds after login, read the dock apps and the libraries they need into the page cache, so the
+# first time you open one it does not wait for the disk. Idle priority, only on machines with enough RAM, no output.
+mem=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+[ "${mem:-0}" -ge 1000000 ] || exit 0
+sleep 6
+IO=""; command -v ionice >/dev/null 2>&1 && IO="ionice -c3"
+for app in pcmanfm lxterminal viewnior audacious; do
+    bin=$(command -v "$app") || continue
+    echo "$bin"
+    ldd "$bin" 2>/dev/null | awk '/=> \// {print $3}'
+done | sort -u | xargs -r nice -n 19 $IO cat > /dev/null 2>&1
+exit 0

@@ -1,0 +1,39 @@
+#!/bin/sh
+# fos-compositor start|stop|restart  -- picom with frosted glass (and window animations) when the machine can afford it.
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/fos/effects"
+pref=auto; anim=auto
+if [ -r "$CFG" ]; then
+  pref=$(sed -n 's/^blur=//p' "$CFG" | head -n1)
+  anim=$(sed -n 's/^anim=//p' "$CFG" | head -n1)
+fi
+mem=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+# Software OpenGL (a VM without 3D acceleration) cannot do blur: use the light compositor unless the user insists.
+gl=$(/usr/lib/fos/fos-gl-check 2>/dev/null); gl=${gl:-hardware}
+case "$pref" in
+  on) blur=1 ;;
+  off) blur=0 ;;
+  *) if [ "$mem" -ge 1500000 ] && [ "$gl" = hardware ]; then blur=1; elif [ "$mem" -ge 700000 ]; then blur=0; else blur=-1; fi ;;
+esac
+stop() { pkill -x picom 2>/dev/null; }
+start() {
+  stop
+  [ "$blur" = -1 ] && return 0   # under ~700 MB RAM: no compositor, opaque dock
+  if [ "$blur" = 1 ]; then
+    # window animations need the OpenGL backend; each step falls back to the next if picom refuses to start
+    if [ "$anim" != off ] && picom --config /etc/xdg/picom/picom-blur-anim.conf -b 2>/dev/null; then :
+    elif picom --config /etc/xdg/picom/picom-blur.conf -b 2>/dev/null; then :
+    else picom --config /etc/xdg/picom/picom-lite.conf -b
+    fi
+  else
+    picom --config /etc/xdg/picom/picom-lite.conf -b
+  fi
+  i=0
+  while [ $i -lt 30 ]; do
+    xprop -root _NET_WM_CM_S0 2>/dev/null | grep -q 'window id' && break
+    sleep 0.1; i=$((i+1))
+  done
+}
+case "$1" in
+  stop) stop ;;
+  restart|start|"") start ;;
+esac

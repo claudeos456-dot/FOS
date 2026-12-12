@@ -1,0 +1,12 @@
+[Unit]
+Description=Choose first-boot setup or normal login
+Before=lightdm.service display-manager.service
+After=local-fs.target live-config.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/fos/oobe-prepare
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

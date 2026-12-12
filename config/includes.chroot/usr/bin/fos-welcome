@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Shown once in the live session: try Feather OS or install it (flat, libadwaita-style look)."""
+import subprocess, sys
+sys.path.insert(0, "/usr/lib/fos")
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+import fos_common as fc
+
+fc.load_theme()
+w = Gtk.Window(title="Welcome", resizable=False, window_position=Gtk.WindowPosition.CENTER)
+w.set_wmclass("fos-welcome", "fos-welcome")
+w.set_name("foswelcome")
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, width_request=420, margin=28)
+box.pack_start(fc.image(f"{fc.APP_ICON_DIR}/feather-os.svg", 96), False, False, 4)
+t = Gtk.Label(label="Welcome to Feather OS"); t.get_style_context().add_class("title")
+s = Gtk.Label(label="Try it right now, or install it on this computer.\nYour files stay untouched until you install.",
+              justify=Gtk.Justification.CENTER)
+s.get_style_context().add_class("sub")
+box.pack_start(t, False, False, 4); box.pack_start(s, False, False, 0)
+inst = Gtk.Button(label="Install Feather OS"); inst.get_style_context().add_class("suggested-action")
+inst.get_style_context().add_class("pill")
+inst.connect("clicked", lambda *_: (subprocess.Popen(["sudo", "-E", "calamares"]), w.destroy()))
+try_b = Gtk.Button(label="Try Feather OS"); try_b.get_style_context().add_class("pill")
+try_b.connect("clicked", lambda *_: w.destroy())
+box.pack_start(inst, False, False, 8); box.pack_start(try_b, False, False, 0)
+w.add(box)
+w.connect("destroy", Gtk.main_quit)
+w.show_all()
+Gtk.main()
