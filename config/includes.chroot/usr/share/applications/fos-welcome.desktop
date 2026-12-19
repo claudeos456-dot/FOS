@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome
+Exec=fos-welcome
+Icon=feather-os
+NoDisplay=true

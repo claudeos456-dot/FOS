@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install Feather OS
+Comment=Install Feather OS to this computer
+Exec=sudo -E calamares
+TryExec=calamares
+Icon=feather-os
+Categories=System;

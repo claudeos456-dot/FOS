@@ -1,0 +1,48 @@
+#!/bin/sh
+# Runs before the display manager on every boot and picks one of three modes:
+#  - live session      -> create the live user and log straight into the desktop
+#  - installed system, no human user yet -> first-boot setup assistant
+#  - installed system with a user        -> normal login screen
+CONF=/etc/lightdm/lightdm.conf.d/60-fos-oobe.conf
+mkdir -p /etc/lightdm/lightdm.conf.d
+
+if grep -qs 'boot=live' /proc/cmdline; then
+    U=$(sed -n 's/.*[ ]username=\([^ ]*\).*/\1/p' /proc/cmdline)
+    U=${U:-user}
+    # live-config's user creation needs the 'user-setup' package (not installed here), so do it ourselves
+    if ! id "$U" >/dev/null 2>&1; then
+        G=""
+        for g in sudo audio video netdev plugdev cdrom dialout bluetooth; do
+            getent group "$g" >/dev/null && G="$G,$g"
+        done
+        if [ -n "$G" ]; then
+            useradd -m -s /bin/bash -c "Live user" -G "${G#,}" "$U"
+        else
+            useradd -m -s /bin/bash -c "Live user" "$U"
+        fi
+        echo "$U:live" | chpasswd
+    fi
+    # the installer (sudo -E calamares) needs passwordless sudo in the live session
+    mkdir -p /etc/sudoers.d
+    echo "$U ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/fos-live
+    chmod 0440 /etc/sudoers.d/fos-live
+    cat > "$CONF" <<EOT
+[Seat:*]
+autologin-user=$U
+autologin-user-timeout=0
+autologin-session=fos
+EOT
+    exit 0
+fi
+
+if [ -e /var/lib/fos/setup-done ] ||
+   awk -F: '$3>=1000 && $3<60000 {f=1} END{exit !f}' /etc/passwd; then
+    rm -f "$CONF"
+    exit 0
+fi
+cat > "$CONF" <<EOT
+[Seat:*]
+autologin-user=fos-setup
+autologin-user-timeout=0
+autologin-session=fos-oobe
+EOT

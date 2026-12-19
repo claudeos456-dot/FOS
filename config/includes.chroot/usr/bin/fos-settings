@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Feather OS Settings. The code lives in /usr/lib/fos/settings_app.py so Python keeps it compiled (faster start)."""
+import sys
+sys.path.insert(0, "/usr/lib/fos")
+import settings_app
+settings_app.main()

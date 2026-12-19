@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Feather OS desktop icons. The code lives in /usr/lib/fos/desktop_app.py (kept compiled for faster start)."""
+import sys
+sys.path.insert(0, "/usr/lib/fos")
+import desktop_app
+desktop_app.main()

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse and organize files and folders
+Exec=fos-files %f
+Icon=fos-files
+Categories=System;FileManager;
+MimeType=inode/directory;
+StartupWMClass=fos-files

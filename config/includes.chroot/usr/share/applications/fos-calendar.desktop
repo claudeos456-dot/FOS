@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Exec=fos-calendar
+Icon=fos-calendar
+Categories=Utility;
+StartupWMClass=fos-calendar

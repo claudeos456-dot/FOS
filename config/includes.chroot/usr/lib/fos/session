@@ -1,0 +1,18 @@
+#!/bin/sh
+# Feather OS desktop session (started by LightDM).
+export XDG_CURRENT_DESKTOP=FOS
+export XDG_SESSION_DESKTOP=fos
+export GTK_OVERLAY_SCROLLING=0
+xsetroot -cursor_name left_ptr
+# frosted terminal for homes created before this config existed
+[ -e "$HOME/.config/lxterminal/lxterminal.conf" ] || \
+  install -D -m 644 /etc/xdg/lxterminal/lxterminal.conf "$HOME/.config/lxterminal/lxterminal.conf" 2>/dev/null
+command -v xdg-user-dirs-update >/dev/null && xdg-user-dirs-update
+# window title bars follow Settings > Appearance > Theme: Openbox reads ~/.themes/FOS before /usr/share/themes/FOS
+if grep -qs '"theme": *"dark"' "${XDG_CONFIG_HOME:-$HOME/.config}/fos/settings.json"; then
+  mkdir -p "$HOME/.themes"
+  { [ -e "$HOME/.themes/FOS" ] && [ ! -L "$HOME/.themes/FOS" ]; } || ln -sfn /usr/share/themes/FOS-Dark "$HOME/.themes/FOS"
+elif [ -L "$HOME/.themes/FOS" ]; then
+  rm -f "$HOME/.themes/FOS"
+fi
+exec openbox-session

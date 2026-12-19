@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Feather OS Files. The code lives in /usr/lib/fos/files_app.py so Python keeps it compiled (faster start)."""
+import sys
+sys.path.insert(0, "/usr/lib/fos")
+import files_app
+files_app.main()

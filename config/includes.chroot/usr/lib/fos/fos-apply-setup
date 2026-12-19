@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Privileged half of the setup assistant. Run via sudo by the 'fos-setup' user only.
+
+  fos-apply-setup            JSON on stdin -> create the first account
+  fos-apply-setup --finish   restart the display manager (after a successful run)
+
+Refuses to do anything once setup has completed or a normal user already exists,
+so the sudo rule cannot be abused on a configured system.
+"""
+import grp, json, os, pwd, re, subprocess, sys
+
+FLAG = "/var/lib/fos/setup-done"
+OOBE_CONF = "/etc/lightdm/lightdm.conf.d/60-fos-oobe.conf"
+AUTO_CONF = "/etc/lightdm/lightdm.conf.d/70-fos-autologin.conf"
+
+
+def die(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def real_users():
+    return [p for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000]
+
+
+if os.geteuid() != 0:
+    die("must run as root")
+
+if len(sys.argv) > 1 and sys.argv[1] == "--finish":
+    if not os.path.exists(FLAG):
+        die("setup has not completed")
+    subprocess.run(["systemd-run", "--no-block", "--on-active=1", "systemctl", "restart", "lightdm"], check=False)
+    sys.exit(0)
+
+if os.path.exists(FLAG) or real_users():
+    die("this computer is already set up")
+
+try:
+    d = json.load(sys.stdin)
+    full, user, pw = str(d["fullname"]).strip(), str(d["username"]), str(d["password"])
+    host, tz = str(d["hostname"]), str(d["timezone"])
+    layout, variant = str(d.get("layout", "us")), str(d.get("variant", ""))
+    auto = bool(d.get("autologin", False))
+except (ValueError, KeyError):
+    die("invalid request")
+
+if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", user) or user in ("root", "fos-setup", "user", "live"):
+    die("invalid username")
+if not full or len(full) > 64 or re.search(r"[:\x00-\x1f]", full):
+    die("invalid full name")
+if not (4 <= len(pw) <= 128) or "\n" in pw:
+    die("invalid password")
+if not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9-]{0,30}[a-zA-Z0-9])?", host):
+    die("invalid computer name")
+if not re.fullmatch(r"[A-Za-z0-9_+/-]{1,60}", tz) or ".." in tz or not os.path.isfile("/usr/share/zoneinfo/" + tz):
+    die("invalid time zone")
+if not re.fullmatch(r"[a-z0-9_]{1,12}", layout) or not re.fullmatch(r"[a-z0-9_]{0,20}", variant):
+    die("invalid keyboard layout")
+
+# ---- account
+groups = [g for g in ("sudo", "audio", "video", "netdev", "plugdev", "cdrom", "dialout", "bluetooth") if g in {x.gr_name for x in grp.getgrall()}]
+r = subprocess.run(["useradd", "-m", "-s", "/bin/bash", "-c", full, "-G", ",".join(groups), user], capture_output=True, text=True)
+if r.returncode:
+    die("could not create user: " + r.stderr.strip())
+r = subprocess.run(["chpasswd"], input=f"{user}:{pw}\n", capture_output=True, text=True)
+if r.returncode:
+    die("could not set password")
+
+# ---- host name
+with open("/etc/hostname", "w") as f:
+    f.write(host + "\n")
+hosts = open("/etc/hosts").read() if os.path.exists("/etc/hosts") else ""
+hosts = re.sub(r"(?m)^127\.0\.1\.1\s.*\n?", "", hosts)
+with open("/etc/hosts", "w") as f:
+    f.write(hosts.rstrip("\n") + f"\n127.0.1.1\t{host}\n")
+subprocess.run(["hostname", host], check=False)
+
+# ---- time zone (plain files, works without a running timedated)
+if os.path.lexists("/etc/localtime"):
+    os.remove("/etc/localtime")
+os.symlink("/usr/share/zoneinfo/" + tz, "/etc/localtime")
+with open("/etc/timezone", "w") as f:
+    f.write(tz + "\n")
+
+# ---- keyboard
+kb = "/etc/default/keyboard"
+lines = open(kb).read().splitlines() if os.path.exists(kb) else []
+keep = [l for l in lines if not re.match(r"XKB(LAYOUT|VARIANT)=", l)]
+keep += [f'XKBLAYOUT="{layout}"', f'XKBVARIANT="{variant}"']
+with open(kb, "w") as f:
+    f.write("\n".join(keep) + "\n")
+
+# ---- display manager behaviour for the next start
+os.makedirs("/etc/lightdm/lightdm.conf.d", exist_ok=True)
+if os.path.exists(OOBE_CONF):
+    os.remove(OOBE_CONF)
+if auto:
+    with open(AUTO_CONF, "w") as f:
+        f.write(f"[Seat:*]\nautologin-user={user}\nautologin-user-timeout=0\nautologin-session=fos\n")
+elif os.path.exists(AUTO_CONF):
+    os.remove(AUTO_CONF)
+
+os.makedirs(os.path.dirname(FLAG), exist_ok=True)
+open(FLAG, "w").write("ok\n")
+print("done")

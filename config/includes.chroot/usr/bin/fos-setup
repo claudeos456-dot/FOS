@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""Feather OS Setup Assistant: first-boot screens that create the user account (flat, libadwaita-style look)."""
+import json, re, subprocess, sys
+sys.path.insert(0, "/usr/lib/fos")
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GLib
+import fos_common as fc
+
+KEYMAPS = [("English (US)", "us", ""), ("English (UK)", "gb", ""), ("German", "de", ""), ("French", "fr", ""),
+           ("Spanish", "es", ""), ("Italian", "it", ""), ("Portuguese", "pt", ""), ("Portuguese (Brazil)", "br", ""),
+           ("Russian", "ru", ""), ("Turkish", "tr", ""), ("Polish", "pl", ""), ("Arabic", "ara", ""),
+           ("Hindi", "in", "deva"), ("Bangla", "bd", ""), ("Japanese", "jp", ""), ("Korean", "kr", ""),
+           ("Dvorak (US)", "us", "dvorak")]
+STEPS = ("region", "network", "account")      # pages that get a progress dot
+EXTRA_CSS = b"#pages, #pages viewport { background: none; background-image: none; border: none; box-shadow: none; }"
+
+
+def timezones():
+    out = fc.run(["timedatectl", "list-timezones"]).stdout.split()
+    return out or ["UTC"]
+
+
+def current_tz():
+    try:
+        return open("/etc/timezone").read().strip() or "UTC"
+    except OSError:
+        return "UTC"
+
+
+def screen_size():
+    disp = Gdk.Display.get_default()
+    mon = disp.get_primary_monitor() or disp.get_monitor(0)
+    g = mon.get_geometry()
+    return g.width, g.height
+
+
+def css_label(text, *classes, **kw):
+    lbl = Gtk.Label(label=text, **kw)
+    for c in classes:
+        lbl.get_style_context().add_class(c)
+    return lbl
+
+
+def status(top, title, sub):
+    """Centred heading block, like an AdwStatusPage: icon or avatar, big title, dim description."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER)
+    if top is not None:
+        box.pack_start(top, False, False, 6)
+    box.pack_start(css_label(title, "title", justify=Gtk.Justification.CENTER, wrap=True), False, False, 0)
+    box.pack_start(css_label(sub, "sub", justify=Gtk.Justification.CENTER, wrap=True, max_width_chars=48), False, False, 0)
+    return box
+
+
+def boxed(*rows):
+    """White rounded group of rows separated by hairlines (AdwPreferencesGroup / boxed list)."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.get_style_context().add_class("boxed")
+    for i, r in enumerate(rows):
+        if i:
+            box.pack_start(Gtk.Separator(), False, False, 0)
+        r.get_style_context().add_class("row")
+        box.pack_start(r, False, False, 0)
+    return box
+
+
+def entry_row(title, entry):
+    """Small dim title above the text, like AdwEntryRow."""
+    row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+    row.pack_start(css_label(title, "cap", xalign=0), False, False, 0)
+    entry.set_has_frame(False)
+    row.pack_start(entry, False, False, 0)
+    return row
+
+
+def combo_row(title, widget):
+    row = Gtk.Box(spacing=12)
+    row.pack_start(css_label(title, xalign=0, valign=Gtk.Align.CENTER), True, True, 0)
+    row.pack_end(widget, False, False, 0)
+    return row
+
+
+class Setup(Gtk.Window):
+    ready = False
+
+    def __init__(self):
+        super().__init__()
+        self.set_wmclass("fos-setup", "FosSetup")
+        self.set_name("fossetup")
+        self.fullscreen()
+        self.user_edited = False
+        sw, sh = screen_size()
+        col_w = max(300, min(480, sw - 32))     # content column: never wider than the screen
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.SLIDE_LEFT, transition_duration=240,
+                               valign=Gtk.Align.CENTER)
+        self.pages = ["welcome", "region", "network", "account", "done"]
+        for name, build in (("welcome", self._welcome), ("region", self._region), ("network", self._network),
+                            ("account", self._account), ("done", self._done)):
+            self.stack.add_named(build(), name)
+        self.stack.connect("notify::visible-child-name", self._page_changed)
+
+        # long pages scroll inside the window instead of being cut off
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                    shadow_type=Gtk.ShadowType.NONE, propagate_natural_height=True, valign=Gtk.Align.CENTER)
+        scroll.set_name("pages")
+        scroll.set_max_content_height(max(200, sh - 150))
+        scroll.add(self.stack)
+
+        self.err = Gtk.Box(no_show_all=True)
+        self.err.get_style_context().add_class("banner")
+        self.err_label = Gtk.Label(wrap=True, xalign=0, max_width_chars=50)
+        self.err.pack_start(self.err_label, True, True, 0)
+        self.err_label.show()
+
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, width_request=col_w, halign=Gtk.Align.CENTER,
+                         valign=Gtk.Align.CENTER)
+        column.pack_start(scroll, False, False, 0)
+        column.pack_start(self.err, False, False, 0)
+
+        # header: Back on the left, Next on the right
+        self.back = Gtk.Button.new_from_icon_name("go-previous-symbolic", Gtk.IconSize.BUTTON)
+        self.back.set_tooltip_text("Back")
+        self.back.connect("clicked", lambda *_: self.go(-1))
+        self.next = Gtk.Button(label="Next", can_default=True)
+        self.next.get_style_context().add_class("suggested-action")
+        self.next.connect("clicked", lambda *_: self.go(1))
+        self.header = Gtk.Box()
+        self.header.set_name("headerbar")
+        self.header.pack_start(self.back, False, False, 0)
+        self.header.pack_end(self.next, False, False, 0)
+
+        # page dots
+        self.dots = {}
+        self.dot_row = Gtk.Box(spacing=7, halign=Gtk.Align.CENTER, no_show_all=True, margin_bottom=16, margin_top=6)
+        for s in STEPS:
+            d = Gtk.Box(); d.get_style_context().add_class("step"); d.show()   # parent is no_show_all
+            self.dots[s] = d
+            self.dot_row.pack_start(d, False, False, 0)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.pack_start(self.header, False, False, 0)
+        root.pack_start(column, True, True, 0)
+        root.pack_end(self.dot_row, False, False, 0)
+        self.add(root)
+        self.set_default(self.next)
+        self.refresh_nav()
+
+    # -------- pages
+    def _welcome(self):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        b.pack_start(status(fc.image(f"{fc.APP_ICON_DIR}/feather-os.svg", 112), "Welcome to Feather OS",
+                            "Let’s set up your computer.\nIt only takes a minute."), False, False, 0)
+        return b
+
+    def _region(self):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        b.pack_start(status(None, "Region and Language", "Choose your time zone and keyboard layout."), False, False, 0)
+        self.tz = Gtk.ComboBoxText()
+        zones = timezones()
+        for z in zones:
+            self.tz.append_text(z)
+        cur = current_tz()
+        self.tz.set_active(zones.index(cur) if cur in zones else 0)
+        self.kb = Gtk.ComboBoxText()
+        for n, _c, _v in KEYMAPS:
+            self.kb.append_text(n)
+        self.kb.set_active(0)
+        self.kb.connect("changed", self._keyboard_changed)    # so the password is typed on the layout you picked
+        test = Gtk.Entry(placeholder_text="Type here to try your keyboard")
+        b.pack_start(boxed(combo_row("Time zone", self.tz), combo_row("Keyboard layout", self.kb),
+                           entry_row("Test your keyboard", test)), False, False, 0)
+        return b
+
+    def _keyboard_changed(self, combo):
+        i = combo.get_active()
+        if i < 0:
+            return
+        _n, code, var = KEYMAPS[i]
+        if var:
+            fc.run(["setxkbmap", "-layout", code, "-variant", var, "-option", ""])
+        else:
+            fc.apply_keyboard({"key_delay": 500, "key_rate": 30, "layout": code})
+
+    def _network(self):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        b.pack_start(status(None, "Connect to the Internet",
+                            "Wired connections work automatically.\nPick a Wi-Fi network, or skip this for now."), False, False, 0)
+        frame = Gtk.Box()
+        frame.get_style_context().add_class("boxed")
+        frame.pack_start(fc.NetworkPanel(), True, True, 6)
+        b.pack_start(frame, False, False, 0)
+        return b
+
+    def _entry(self, placeholder, secret=False, text=""):
+        e = Gtk.Entry(placeholder_text=placeholder, text=text, activates_default=True)
+        if secret:
+            e.set_visibility(False)
+            e.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, "view-reveal-symbolic")
+            e.set_icon_tooltip_text(Gtk.EntryIconPosition.SECONDARY, "Show password")
+            e.connect("icon-press", lambda w, *_: w.set_visibility(not w.get_visibility()))
+        return e
+
+    def _account(self):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        self.avatar = fc.avatar_label("?")
+        b.pack_start(status(self.avatar, "Create Your Account", "You’ll be the administrator of this computer."),
+                     False, False, 0)
+
+        self.full = self._entry("Your name")
+        self.user = self._entry("Lowercase letters and digits")
+        self.pw = self._entry("Password", secret=True)
+        self.pw2 = self._entry("Repeat password", secret=True)
+        self.host = self._entry("Computer name", text="feather-pc")
+        self.full.connect("changed", self._suggest)
+        self.user.connect("changed", lambda *_: setattr(self, "user_edited", bool(self.user.get_text())))
+        # Enter moves to the next field; on the last one it submits (activates_default)
+        for cur, nxt in ((self.full, self.user), (self.user, self.pw), (self.pw, self.pw2), (self.pw2, self.host)):
+            cur.set_activates_default(False)
+            cur.connect("activate", lambda _e, n=nxt: n.grab_focus())
+        b.pack_start(boxed(entry_row("Full name", self.full), entry_row("Username", self.user),
+                           entry_row("Password", self.pw), entry_row("Repeat password", self.pw2),
+                           entry_row("Computer name", self.host)), False, False, 0)
+
+        auto = Gtk.Box(spacing=12)
+        lab = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER)
+        lab.pack_start(css_label("Log in automatically", xalign=0), False, False, 0)
+        lab.pack_start(css_label("Skip the login screen on this computer", "hint", xalign=0), False, False, 0)
+        self.auto = Gtk.Switch(valign=Gtk.Align.CENTER)
+        auto.pack_start(lab, True, True, 0); auto.pack_end(self.auto, False, False, 0)
+        b.pack_start(boxed(auto), False, False, 0)
+        return b
+
+    def _done(self):
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, halign=Gtk.Align.CENTER)
+        self.spin = Gtk.Spinner(width_request=48, height_request=48); self.spin.start()
+        self.badge = Gtk.Label(label="✓"); self.badge.get_style_context().add_class("ok-badge")
+        self.badge.set_no_show_all(True); self.badge.hide()
+        self.done_title = css_label("Setting things up…", "title")
+        self.done_sub = css_label("Creating your account.", "sub", wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=44)
+        b.pack_start(self.spin, False, False, 8); b.pack_start(self.badge, False, False, 8)
+        b.pack_start(self.done_title, False, False, 0); b.pack_start(self.done_sub, False, False, 0)
+        return b
+
+    def _suggest(self, *_):
+        name = self.full.get_text()
+        fc.set_avatar(self.avatar, name or "?")
+        if not self.user_edited:
+            u = re.sub(r"[^a-z0-9]", "", name.split(" ")[0].lower()) if name else ""
+            self.user.set_text(u)
+            self.user_edited = False   # set_text fires "changed"; this was not a manual edit
+
+    # -------- navigation
+    def current(self):
+        return self.stack.get_visible_child_name()
+
+    def _page_changed(self, *_):
+        c = self.current()
+        if c == "account":
+            GLib.idle_add(lambda: (self.full.grab_focus(), False)[1])
+        elif c in ("welcome", "done"):
+            self.next.grab_focus()
+
+    def show_error(self, text):
+        self.err_label.set_text(text)
+        self.err.set_visible(bool(text))
+
+    def refresh_nav(self):
+        c = self.current()
+        self.header.show_all()
+        self.back.set_visible(c in ("region", "network", "account"))
+        self.next.set_label({"welcome": "Get Started", "account": "Create Account", "done": "Continue to Login"}.get(c, "Next"))
+        self.next.set_visible(c != "done" or self.ready)
+        self.dot_row.set_visible(c in STEPS)
+        for s, d in self.dots.items():
+            ctx = d.get_style_context()
+            ctx.add_class("on") if s == c else ctx.remove_class("on")
+
+    def go(self, d):
+        c = self.current()
+        i = self.pages.index(c)
+        self.show_error("")
+        if d > 0:
+            if c == "account":
+                msg = self.validate()
+                if msg:
+                    self.show_error(msg); return
+                self.stack.set_visible_child_name("done")
+                self.ready = False
+                self.refresh_nav()
+                self.apply()
+                return
+            if c == "done":
+                subprocess.Popen(["sudo", "-n", "/usr/lib/fos/fos-apply-setup", "--finish"])
+                self.done_sub.set_text("Starting…"); self.next.set_sensitive(False)
+                return
+        self.stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT if d > 0 else Gtk.StackTransitionType.SLIDE_RIGHT)
+        self.stack.set_visible_child_name(self.pages[i + d])
+        self.refresh_nav()
+
+    def validate(self):
+        if not self.full.get_text().strip():
+            return "Please enter your name."
+        if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", self.user.get_text()):
+            return "Username: lowercase letters, digits, - or _ (start with a letter)."
+        if len(self.pw.get_text()) < 4:
+            return "Password must be at least 4 characters."
+        if self.pw.get_text() != self.pw2.get_text():
+            return "The passwords do not match."
+        if not re.fullmatch(r"[a-zA-Z0-9]([a-zA-Z0-9-]{0,30}[a-zA-Z0-9])?", self.host.get_text()):
+            return "Computer name: letters, digits and dashes only."
+        return None
+
+    def apply(self):
+        _n, code, var = KEYMAPS[self.kb.get_active()]
+        data = {"fullname": self.full.get_text().strip(), "username": self.user.get_text(),
+                "password": self.pw.get_text(), "hostname": self.host.get_text().lower(),
+                "timezone": self.tz.get_active_text(), "layout": code, "variant": var,
+                "autologin": self.auto.get_active()}
+        self.done_title.set_text("Setting things up…")
+        self.done_sub.set_text("Creating your account.")
+        self.badge.hide(); self.spin.show(); self.spin.start()
+
+        def work():
+            return fc.run(["sudo", "-n", "/usr/lib/fos/fos-apply-setup"], stdin=json.dumps(data), timeout=120)
+
+        def done(r):
+            self.spin.stop(); self.spin.hide()
+            if r.returncode == 0:
+                self.badge.show()
+                self.done_title.set_text(f"You’re All Set, {data['fullname'].split(' ')[0]}!")
+                self.done_sub.set_text("Sign in with your new account on the next screen." if not data["autologin"]
+                                       else "You’ll be signed in automatically.")
+                self.ready = True; self.refresh_nav(); self.next.grab_focus()
+            else:
+                msg = (r.stderr or "Setup failed").strip()
+                self.stack.set_visible_child_name("account")
+                self.show_error(msg[:160])
+                self.refresh_nav()
+        fc.in_thread(work, done)
+
+
+if __name__ == "__main__":
+    fc.load_theme(EXTRA_CSS)
+    w = Setup(); w.connect("destroy", Gtk.main_quit); w.show_all(); w.refresh_nav()
+    Gtk.main()

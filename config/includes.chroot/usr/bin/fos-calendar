@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Tiny calendar for Feather OS (English names whatever the system language is)."""
+import sys
+sys.path.insert(0, "/usr/lib/fos")
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+import fos_common as fc
+w = Gtk.Window(title="Calendar", resizable=False)
+w.set_wmclass("fos-calendar", "fos-calendar")
+w.add(fc.EnglishCalendar(week_numbers=True, margin=16))
+w.connect("destroy", Gtk.main_quit)
+w.show_all()
+Gtk.main()

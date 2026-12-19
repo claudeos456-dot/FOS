@@ -1,0 +1,17 @@
+#!/bin/sh
+# Prints "software" or "hardware" for the OpenGL renderer of this X session and remembers it in
+# $XDG_RUNTIME_DIR/fos-gl, so fos-compositor and the browser launcher can adapt.
+# Software GL (llvmpipe: a virtual machine without 3D acceleration, or no GPU driver) is far too slow for blur,
+# rounded corners and shadows, and makes a playing video repaint the whole screen on the CPU.
+r=""
+if command -v glxinfo >/dev/null 2>&1; then
+    r=$(timeout 5 glxinfo -B 2>/dev/null | sed -n 's/^OpenGL renderer string: *//p')
+fi
+case "$r" in
+    *llvmpipe*|*softpipe*|*swrast*|*"Software Rasterizer"*) state=software ;;
+    "") if [ -e /dev/dri/renderD128 ]; then state=hardware; else state=software; fi ;;
+    *) state=hardware ;;
+esac
+d="${XDG_RUNTIME_DIR:-/tmp}"
+printf '%s\n' "$state" > "$d/fos-gl" 2>/dev/null || true
+printf '%s\n' "$state"

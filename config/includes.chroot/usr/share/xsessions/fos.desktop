@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Feather OS
+Comment=Feather OS desktop
+Exec=/usr/lib/fos/session
+Type=Application
+DesktopNames=FOS

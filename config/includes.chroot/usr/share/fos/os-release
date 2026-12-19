@@ -1,0 +1,11 @@
+PRETTY_NAME="Feather OS 1.0 (Dune)"
+NAME="Feather OS"
+VERSION_ID="1.0"
+VERSION="1.0 (Dune)"
+VERSION_CODENAME=dune
+ID=feather
+ID_LIKE=debian
+HOME_URL="https://github.com/claudeos456-dot/FOS"
+SUPPORT_URL="https://github.com/claudeos456-dot/FOS/issues"
+BUG_REPORT_URL="https://github.com/claudeos456-dot/FOS/issues"
+LOGO=feather-os
