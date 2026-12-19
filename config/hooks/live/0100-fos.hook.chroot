@@ -1,0 +1,54 @@
+#!/bin/sh
+set -e
+echo "== Feather OS hook =="
+
+# permissions (git/zip can lose the executable bit)
+chmod 755 /usr/bin/fos-* /usr/lib/fos/* 2>/dev/null || true
+chmod 0440 /etc/sudoers.d/fos-setup /etc/sudoers.d/fos-greeter
+
+# first-boot setup user (locked password, only allowed to run the setup helper)
+getent group fos-setup >/dev/null || groupadd -g 900 fos-setup
+id fos-setup >/dev/null 2>&1 || useradd -u 900 -g 900 -m -s /bin/bash -c "Setup Assistant" fos-setup
+passwd -l fos-setup || true
+
+# identity
+rm -f /etc/os-release
+cp /usr/share/fos/os-release /etc/os-release
+echo "feather" > /etc/hostname
+
+# locale
+sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen
+update-locale LANG=en_US.UTF-8
+
+# default apps
+update-alternatives --set x-www-browser /usr/bin/helium || true
+update-alternatives --set x-terminal-emulator /usr/bin/lxterminal || true
+update-alternatives --set x-session-manager /usr/bin/openbox-session 2>/dev/null || true
+
+# services
+systemctl enable NetworkManager.service
+systemctl enable fos-oobe-prepare.service
+systemctl enable lightdm.service || true
+systemctl disable ModemManager.service bluetooth.service 2>/dev/null || true
+systemctl disable man-db.timer e2scrub_all.timer 2>/dev/null || true
+
+# only "Install Feather OS" is offered: drop the Debian installer entry and its desktop icon
+rm -f /usr/share/applications/calamares-install-debian.desktop /usr/share/applications/install-debian.desktop \
+      /etc/xdg/autostart/calamares-desktop-icon.desktop /usr/bin/add-calamares-desktop-icon
+
+# byte-compile the shared Python modules now: users cannot write __pycache__ in /usr/lib/fos, so without this every
+# app start would compile them again
+python3 -m compileall -q /usr/lib/fos || true
+
+# icon cache + desktop database
+gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
+update-desktop-database 2>/dev/null || true
+
+# keep the image small (4 GB disks): English only, no man pages / info / docs (licences kept)
+find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en*' ! -name locale.alias -exec rm -rf {} + 2>/dev/null || true
+rm -rf /usr/share/man/* /usr/share/info/* /usr/share/lintian /usr/share/linda 2>/dev/null || true
+find /usr/share/doc -type f ! -name copyright -delete 2>/dev/null || true
+find /usr/share/doc -type d -empty -delete 2>/dev/null || true
+apt-get clean
+rm -rf /var/lib/apt/lists/* /usr/share/doc/*/changelog* /var/cache/debconf/*-old

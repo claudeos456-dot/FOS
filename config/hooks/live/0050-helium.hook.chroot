@@ -1,0 +1,12 @@
+#!/bin/sh
+# Install the Helium browser from its official Debian repository (https://pkg.helium.computer/deb).
+set -e
+echo "== Helium browser =="
+install -d /usr/share/keyrings
+curl -fsSL https://raw.githubusercontent.com/imputnet/helium-linux/main/pubkey.asc \
+  | gpg --batch --yes --dearmor -o /usr/share/keyrings/helium.gpg
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/helium.gpg] https://pkg.helium.computer/deb stable main" \
+  > /etc/apt/sources.list.d/helium.list
+apt-get update
+apt-get install -y --no-install-recommends helium-bin
+command -v helium >/dev/null || { echo "ERROR: helium-bin installed but /usr/bin/helium is missing" >&2; exit 1; }

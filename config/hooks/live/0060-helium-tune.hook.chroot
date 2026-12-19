@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs after 0050 (Helium install): put our launcher in front of the browser.
+set -e
+echo "== Helium launcher =="
+[ -x /opt/helium/helium-wrapper ] || [ -x /opt/helium/helium ] || { echo "ERROR: Helium not found in /opt/helium" >&2; exit 1; }
+rm -f /usr/bin/helium
+install -m 755 /usr/share/fos/helium-launcher /usr/bin/helium
