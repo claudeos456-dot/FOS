@@ -1,0 +1,13 @@
+build.log
+*.iso
+.build/
+chroot/
+binary/
+cache/
+config/binary
+config/bootstrap
+config/chroot
+config/common
+config/source
+live-image-*
+__pycache__/
