@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Feather OS
+Exec=sh -c 'grep -qs rd.live.image /proc/cmdline && exec feather-welcome'
+OnlyShowIn=GNOME;
+NoDisplay=true

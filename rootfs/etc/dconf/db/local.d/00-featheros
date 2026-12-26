@@ -1,0 +1,17 @@
+[org/gnome/settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather0/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather1/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather2/']
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather0]
+name='Files'
+command='nautilus --new-window'
+binding='<Super>e'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather1]
+name='Terminal'
+command='ptyxis --new-window'
+binding='<Super>t'
+
+[org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/feather2]
+name='Task Manager'
+command='feather-taskman'
+binding='<Control><Shift>Escape'
