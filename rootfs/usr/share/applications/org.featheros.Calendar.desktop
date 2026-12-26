@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Exec=feather-calendar
+Icon=org.featheros.Calendar
+Categories=Utility;

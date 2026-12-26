@@ -1,0 +1,6 @@
+#!/bin/sh
+# What is using the memory right now. Send a screenshot of this.
+free -m
+echo
+echo "  MB  program"
+ps -eo rss=,comm= --sort=-rss | head -22 | awk '{printf "%4d  %s\n", $1/1024, $2}'

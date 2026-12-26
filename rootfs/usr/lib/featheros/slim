@@ -1,0 +1,23 @@
+#!/bin/bash
+# The installed system is a copy of the live image: drop what only the live ISO and installer needed.
+set -eu
+dnf --cacheonly --disablerepo='*' remove -y anaconda-core anaconda-live livesys-scripts dracut-live \
+    dracut-config-generic isomd5sum anaconda-install-env-deps
+# the installer may have been what kept some extras
+/usr/lib/featheros/debloat
+# only now, on the real computer, is it known which hardware needs firmware
+/usr/lib/featheros/prune-firmware
+# a smaller initramfs made for this computer only
+dracut --force --regenerate-all
+rm -f /etc/xdg/autostart/feather-welcome.desktop
+# shorter boot menu (still long enough to press a key); never fail the whole clean-up over it
+if [ -f /etc/default/grub ]; then
+    sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/' /etc/default/grub
+    grub2-mkconfig -o /boot/grub2/grub.cfg || echo 'could not refresh the boot menu'
+fi
+# the boot screen only shows when the kernel is asked to be quiet
+grubby --update-kernel=ALL --args='rhgb quiet' || echo 'could not set the boot options'
+# leftovers of the installation
+rm -rf /var/cache/dnf /var/cache/libdnf5 /var/log/anaconda /var/tmp/* /root/feather-package-sizes.txt
+mkdir -p /var/lib/featheros
+touch /var/lib/featheros/slimmed

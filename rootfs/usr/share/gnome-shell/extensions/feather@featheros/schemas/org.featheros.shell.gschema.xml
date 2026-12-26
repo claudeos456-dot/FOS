@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.featheros.shell" path="/org/featheros/shell/">
+    <key name="toggle-launcher" type="as">
+      <default>['&lt;Super&gt;space']</default>
+      <summary>Open the app launcher</summary>
+    </key>
+    <key name="dock-icon-size" type="i">
+      <range min="28" max="48"/>
+      <default>40</default>
+      <summary>Dock icon size</summary>
+    </key>
+    <key name="dock-blur" type="b">
+      <default>true</default>
+      <summary>Frosted glass dock</summary>
+    </key>
+    <key name="dock-blur-strength" type="i">
+      <range min="1" max="10"/>
+      <default>6</default>
+      <summary>How strong the dock blur is</summary>
+    </key>
+    <key name="dock-opacity" type="i">
+      <range min="10" max="95"/>
+      <default>50</default>
+      <summary>How solid the dock tint is</summary>
+    </key>
+    <key name="dock-radius" type="i">
+      <range min="0" max="31"/>
+      <default>12</default>
+      <summary>Roundness of the dock corners</summary>
+    </key>
+    <key name="launcher-blur-strength" type="i">
+      <range min="1" max="10"/>
+      <default>6</default>
+      <summary>How strong the launcher blur is</summary>
+    </key>
+    <key name="launcher-opacity" type="i">
+      <range min="10" max="95"/>
+      <default>52</default>
+      <summary>How solid the launcher tint is</summary>
+    </key>
+    <key name="launcher-icon-size" type="i">
+      <range min="32" max="72"/>
+      <default>52</default>
+      <summary>Launcher icon size</summary>
+    </key>
+    <key name="cursor-style" type="s">
+      <default>'auto'</default>
+      <summary>Pointer theme, or auto to follow light and dark</summary>
+    </key>
+    <key name="frosted-glass" type="b">
+      <default>true</default>
+      <summary>Frosted glass launcher</summary>
+    </key>
+    <key name="snap-left" type="as">
+      <default>['&lt;Super&gt;Left']</default>
+      <summary>Snap the window left</summary>
+    </key>
+    <key name="snap-right" type="as">
+      <default>['&lt;Super&gt;Right']</default>
+      <summary>Snap the window right</summary>
+    </key>
+    <key name="snap-up" type="as">
+      <default>['&lt;Super&gt;Up']</default>
+      <summary>Maximize or snap to the top</summary>
+    </key>
+    <key name="snap-down" type="as">
+      <default>['&lt;Super&gt;Down']</default>
+      <summary>Restore, snap to the bottom or minimize</summary>
+    </key>
+    <key name="snap-layouts" type="as">
+      <default>['&lt;Super&gt;z']</default>
+      <summary>Choose a snap layout</summary>
+    </key>
+    <key name="clipboard-history" type="as">
+      <default>['&lt;Super&gt;v']</default>
+      <summary>Clipboard history</summary>
+    </key>
+  </schema>
+</schemalist>

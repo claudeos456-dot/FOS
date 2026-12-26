@@ -1,0 +1,44 @@
+#!/bin/bash
+# Remove firmware for hardware this computer does not have (hundreds of MB).
+# Everything removed is listed in $list; "sudo dnf install <name>" brings one back.
+# Arguments for testing only: SYS = sysfs root, RPM = rpm command.
+SYS=${SYS:-/sys}
+RPM=${RPM:-rpm}
+list=${LIST:-/var/lib/featheros/removed-firmware}
+
+ids=" "
+for d in "$SYS"/bus/pci/devices/*; do
+    [ -r "$d/vendor" ] && ids+="pci:$(cat "$d/vendor"):$(cut -c1-6 "$d/class") "
+done
+for d in "$SYS"/bus/usb/devices/*; do
+    [ -r "$d/idVendor" ] && ids+="usb:0x$(cat "$d/idVendor") "
+done
+# if the hardware cannot be read, remove nothing
+[[ $ids == *pci:* || $ids == *usb:* ]] || exit 0
+
+has() {
+    local id
+    for id in "$@"; do [[ $ids == *" $id"* ]] && return 0; done
+    return 1
+}
+drop() {
+    local p
+    for p in "$@"; do
+        $RPM -q "$p" >/dev/null 2>&1 || continue
+        if $RPM -e "$p" >/dev/null 2>&1; then echo "$p" >> "$list"; echo "removed $p"; fi
+    done
+}
+
+mkdir -p "$(dirname "$list")"
+has pci:0x1002:0x03 || drop amd-gpu-firmware
+has pci:0x8086:0x03 || drop intel-gpu-firmware
+has pci:0x10de:0x03 || drop nvidia-gpu-firmware
+# network class 0x0280 is Wi-Fi
+has pci:0x8086:0x0280 || drop iwlwifi-dvm-firmware iwlwifi-mvm-firmware iwlwifi-mld-firmware iwlegacy-firmware
+has pci:0x168c pci:0x17cb usb:0x0cf3 || drop atheros-firmware
+has pci:0x14e4 usb:0x0a5c || drop brcmfmac-firmware
+has pci:0x10ec usb:0x0bda || drop realtek-firmware
+has pci:0x14c3 usb:0x0e8d || drop mt7xxx-firmware
+has pci:0x8086:0x04 pci:0x1022:0x04 pci:0x1002:0x04 || drop alsa-sof-firmware
+grep -q AuthenticAMD "${CPUINFO:-/proc/cpuinfo}" || drop amd-ucode-firmware
+exit 0

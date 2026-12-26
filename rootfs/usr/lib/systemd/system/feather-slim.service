@@ -1,0 +1,13 @@
+[Unit]
+Description=Remove installer packages from an installed Feather OS (runs once)
+ConditionKernelCommandLine=!rd.live.image
+ConditionPathExists=!/var/lib/featheros/slimmed
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/usr/lib/featheros/slim
+
+[Install]
+WantedBy=multi-user.target

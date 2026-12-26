@@ -1,0 +1,14 @@
+#!/bin/sh
+# Read the biggest app files into the disk cache once, after login, so the first launch is quicker.
+# Cache is given back the moment anything else needs the memory.
+[ -e /run/initramfs/live ] && exit 0
+avail=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+# small computers need their disk and memory for what you are really doing
+[ "$total" -ge 1500000 ] && [ "$avail" -ge 700000 ] || exit 0
+for f in /usr/lib64/firefox/libxul.so /usr/lib64/firefox/omni.ja /usr/lib64/firefox/browser/omni.ja \
+         /usr/lib64/libgtk-4.so.1 /usr/lib64/libadwaita-1.so.0 \
+         /usr/bin/nautilus /usr/bin/ptyxis /usr/bin/gnome-control-center /usr/bin/gnome-text-editor; do
+    [ -r "$f" ] && cat "$f" > /dev/null
+done
+exit 0

@@ -1,0 +1,7 @@
+{
+  "uuid": "feather@featheros",
+  "name": "Feather OS Shell",
+  "description": "The Feather OS dock, launcher, popups and desktop icons.",
+  "shell-version": ["51"],
+  "settings-schema": "org.featheros.shell"
+}

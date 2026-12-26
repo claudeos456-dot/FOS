@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>Feather Fuji</name>
+    <filename>/usr/share/backgrounds/featheros/fuji.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/featheros/fuji-dark.jpg</filename-dark>
+    <options>zoom</options>
+  </wallpaper>
+</wallpapers>

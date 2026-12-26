@@ -1,0 +1,15 @@
+#!/bin/bash
+# Remove Fedora extras that the Feather launcher does not offer. rpm refuses to erase anything that
+# another package needs, so this cannot take a working part of the system with it.
+extras="yelp yelp-libs yelp-xsl gnome-user-docs gnome-tour gnome-software gnome-connections gnome-logs
+    gnome-system-monitor gnome-remote-desktop gnome-color-manager gnome-shell-extension-common
+    malcontent-control malcontent-ui-libs nm-connection-editor fedora-bookmarks fedora-third-party
+    fedora-workstation-repositories fedora-chromium-config fedora-flathub-remote"
+# twice: the first pass frees packages that only the other extras needed
+for pass in 1 2; do
+    for p in $extras; do
+        rpm -q "$p" >/dev/null 2>&1 || continue
+        if rpm -e "$p" 2>/dev/null; then echo "removed $p"; elif [ "$pass" = 2 ]; then echo "kept $p (needed by another package)"; fi
+    done
+done
+exit 0

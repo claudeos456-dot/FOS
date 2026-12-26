@@ -1,0 +1,312 @@
+#!/usr/bin/python3 -I
+"""Feather OS Task Manager: live hardware usage and what each app is using."""
+import os
+import signal
+import sys
+
+sys.path.insert(0, os.environ.get("FEATHER_LIB", "/usr/lib/featheros"))
+os.environ.setdefault("GSK_RENDERER", "cairo")      # much less memory than a GPU context for a small window
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
+
+try:                                                   # newer PyGObject
+    gi.require_version("GioUnix", "2.0")
+    from gi.repository import GioUnix
+    DesktopAppInfo = GioUnix.DesktopAppInfo
+except (ImportError, ValueError):
+    DesktopAppInfo = Gio.DesktopAppInfo
+
+import sysinfo
+
+HISTORY = 60
+CSS = """
+.card-box { padding: 14px; }
+.big { font-size: 22px; font-weight: 700; }
+.head { font-weight: 700; }
+"""
+
+
+class Graph(Gtk.DrawingArea):
+    def __init__(self, height=64):
+        super().__init__(content_height=height, hexpand=True)
+        self.points = []
+        self.scale = 100.0
+        self.fixed = True
+        self.set_draw_func(self.draw)
+
+    def push(self, value):
+        self.points = (self.points + [value])[-HISTORY:]
+        if not self.fixed:
+            self.scale = max(max(self.points), 1024.0)
+        self.queue_draw()
+
+    def draw(self, _area, cr, w, h):
+        cr.set_source_rgba(0.5, 0.5, 0.5, 0.12)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+        if len(self.points) < 2:
+            return
+        step = w / (HISTORY - 1)
+        x0 = w - step * (len(self.points) - 1)
+        cr.move_to(x0, h)
+        for i, v in enumerate(self.points):
+            cr.line_to(x0 + i * step, h - min(v / self.scale, 1.0) * (h - 2))
+        cr.line_to(w, h)
+        cr.set_source_rgba(0.21, 0.52, 0.89, 0.28)
+        cr.fill_preserve()
+        cr.set_source_rgb(0.21, 0.52, 0.89)
+        cr.set_line_width(1.5)
+        cr.stroke()
+
+
+class Card(Gtk.Box):
+    def __init__(self, part):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.add_css_class("card")
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        inner.add_css_class("card-box")
+        self.append(inner)
+        head = Gtk.Box(spacing=8)
+        title = Gtk.Label(label=part["title"], xalign=0, hexpand=True)
+        title.add_css_class("head")
+        self.value = Gtk.Label(xalign=1)
+        self.value.add_css_class("big")
+        head.append(title)
+        head.append(self.value)
+        inner.append(head)
+        self.subtitle = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.subtitle.add_css_class("dim-label")
+        inner.append(self.subtitle)
+        self.graph = None
+        if part["percent"] is not None or "value" in part:
+            self.graph = Graph()
+            self.graph.fixed = part["percent"] is not None
+            inner.append(self.graph)
+        self.cores = None
+        if len(part.get("cores", [])) > 1:
+            self.cores = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=8,
+                                     min_children_per_line=2, column_spacing=6, row_spacing=4, homogeneous=True)
+            self.bars = []
+            for i in range(len(part["cores"])):
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                box.append(Gtk.Label(label=f"Core {i}", xalign=0, css_classes=["caption"]))
+                bar = Gtk.LevelBar(max_value=100)
+                for name in ("low", "high", "full"):
+                    bar.remove_offset_value(name)
+                box.append(bar)
+                self.bars.append(bar)
+                self.cores.append(box)
+            inner.append(self.cores)
+        self.details = Gtk.Label(xalign=0, wrap=True, selectable=False)
+        inner.append(self.details)
+
+    def update(self, part):
+        pct = part["percent"]
+        if pct is not None:
+            self.value.set_label(f"{pct:.0f}%")
+        elif "value" in part:
+            self.value.set_label(f"{sysinfo.human(part['value'])}/s")
+        self.value.set_visible(pct is not None or "value" in part)
+        self.subtitle.set_label(part["subtitle"])
+        self.subtitle.set_visible(bool(part["subtitle"]))
+        if self.graph:
+            self.graph.push(pct if pct is not None else part.get("value", 0))
+        if self.cores:
+            for bar, v in zip(self.bars, part["cores"]):
+                bar.set_value(v)
+        separator = "\n" if part["id"] == "sensors" else "  ·  "
+        self.details.set_label(separator.join(part["details"]))
+        self.details.set_visible(bool(part["details"]))
+
+
+COLUMNS = [("name", "App", 0), ("cpu", "CPU", 8), ("memory", "Memory", 10), ("disk", "Disk", 10), ("gpu", "GPU", 7)]
+
+
+class AppRow(Gtk.ListBoxRow):
+    def __init__(self, window, group):
+        super().__init__()
+        self.group = group
+        info = window.app_info(group["app"])
+        self.title = info.get_display_name() if info else group["name"]
+        box = Gtk.Box(spacing=8, margin_top=6, margin_bottom=6, margin_start=10, margin_end=6)
+        icon = info.get_icon() if info else None
+        image = Gtk.Image(pixel_size=24)
+        if icon:
+            image.set_from_gicon(icon)
+        else:
+            image.set_from_icon_name("application-x-executable")
+        box.append(image)
+        self.name = Gtk.Label(xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END, label=self.title)
+        box.append(self.name)
+        self.cells = {}
+        for key, _title, chars in COLUMNS[1:]:
+            label = Gtk.Label(xalign=1, width_chars=chars, css_classes=["numeric"])
+            self.cells[key] = label
+            box.append(label)
+        end = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="End task", css_classes=["flat"])
+        end.connect("clicked", lambda *_: window.confirm_end(self))
+        box.append(end)
+        self.set_child(box)
+
+    def update(self, group, show_gpu):
+        self.group = group
+        self.cells["cpu"].set_label(f"{group['cpu']:.1f}%")
+        self.cells["memory"].set_label(sysinfo.human(group["memory"]))
+        disk, gpu = group["disk"], group["gpu"]
+        self.cells["disk"].set_label("" if disk is None else f"{sysinfo.human(disk)}/s")
+        self.cells["gpu"].set_label("" if gpu is None else f"{gpu:.0f}%")
+        self.cells["gpu"].set_visible(show_gpu)
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Task Manager", default_width=820, default_height=620)
+        self.sampler = sysinfo.Sampler()
+        self.cards, self.rows, self.infos = {}, {}, {}
+        self.sort_key = "cpu"
+
+        stack = Adw.ViewStack()
+        self.stack = stack
+
+        self.flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, min_children_per_line=1,
+                                max_children_per_line=2, column_spacing=12, row_spacing=12, homogeneous=False,
+                                valign=Gtk.Align.START, margin_top=12, margin_bottom=12,
+                                margin_start=12, margin_end=12)
+        perf = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=self.flow)
+        stack.add_titled_with_icon(perf, "performance", "Performance", "utilities-system-monitor-symbolic")
+
+        apps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        header = Gtk.Box(spacing=8, margin_top=6, margin_start=12, margin_end=42)
+        self.headers = {}
+        for key, title, chars in COLUMNS:
+            button = Gtk.Button(css_classes=["flat"])
+            button.set_child(Gtk.Label(label=title, xalign=0 if key == "name" else 1, width_chars=chars))
+            button.set_hexpand(key == "name")
+            button.connect("clicked", lambda _b, k=key: self.set_sort(k))
+            header.append(button)
+            self.headers[key] = button
+        apps.append(header)
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.list.set_sort_func(self.compare)
+        apps.append(Gtk.ScrolledWindow(vexpand=True, child=self.list))
+        stack.add_titled_with_icon(apps, "apps", "Apps", "view-list-symbolic")
+
+        bar = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        view = Adw.ToolbarView(content=stack)
+        view.add_top_bar(bar)
+        self.set_content(view)
+
+        stack.connect("notify::visible-child", lambda *_: self.tick())
+        self.tick()
+        GLib.timeout_add(1500, self.tick)
+
+    def set_sort(self, key):
+        self.sort_key = key
+        self.list.invalidate_sort()
+
+    def compare(self, a, b):
+        if self.sort_key == "name":
+            x, y = a.title.lower(), b.title.lower()
+            return (x > y) - (x < y)
+        x, y = a.group[self.sort_key] or 0, b.group[self.sort_key] or 0
+        return (x < y) - (x > y)
+
+    def app_info(self, app_id):
+        if not app_id:
+            return None
+        if app_id not in self.infos:
+            try:
+                self.infos[app_id] = DesktopAppInfo.new(app_id + ".desktop")
+            except TypeError:
+                self.infos[app_id] = None
+        return self.infos[app_id]
+
+    def tick(self):
+        # nothing is sampled while the window is minimised or hidden
+        if self.is_suspended():
+            return GLib.SOURCE_CONTINUE
+        if self.stack.get_visible_child_name() == "apps":
+            self.update_apps()
+        else:
+            self.update_hardware()
+        return GLib.SOURCE_CONTINUE
+
+    def update_hardware(self):
+        parts = self.sampler.hardware()
+        present = {p["id"] for p in parts}
+        for key in [k for k in self.cards if k not in present]:
+            self.flow.remove(self.cards.pop(key).get_parent())
+        for part in parts:
+            if part["id"] not in self.cards:
+                self.cards[part["id"]] = card = Card(part)
+                card.set_size_request(340, -1)
+                self.flow.append(card)
+            self.cards[part["id"]].update(part)
+
+    def update_apps(self):
+        groups = {g["key"]: g for g in self.sampler.processes()}
+        show_gpu = any(g["gpu"] is not None for g in groups.values())
+        self.headers["gpu"].set_visible(show_gpu)
+        for key in [k for k in self.rows if k not in groups]:
+            self.list.remove(self.rows.pop(key))
+        for key, group in groups.items():
+            if key not in self.rows:
+                self.rows[key] = AppRow(self, group)
+                self.list.append(self.rows[key])
+            self.rows[key].update(group, show_gpu)
+        self.list.invalidate_sort()
+
+    def confirm_end(self, row):
+        dialog = Adw.MessageDialog(transient_for=self, heading=f"End {row.title}?",
+                                   body="Unsaved work in this app will be lost.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("end", "End Task")
+        dialog.set_response_appearance("end", Adw.ResponseAppearance.DESTRUCTIVE)
+        pids = list(row.group["pids"])
+
+        def answer(_d, response):
+            if response != "end":
+                return
+            failed = 0
+            for pid in pids:
+                if pid == os.getpid():
+                    continue
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    failed += 1
+            if failed:
+                note = Adw.MessageDialog(transient_for=self, heading="Not allowed",
+                                         body="This belongs to the system or another user.")
+                note.add_response("ok", "OK")
+                note.present()
+
+        dialog.connect("response", answer)
+        dialog.present()
+
+
+class TaskManager(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.featheros.TaskManager")
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        provider = Gtk.CssProvider()
+        if hasattr(provider, "load_from_string"):
+            provider.load_from_string(CSS)
+        else:
+            provider.load_from_data(CSS.encode())
+        display = Gtk.Widget.get_display(Gtk.Label())
+        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_activate(self):
+        (self.get_active_window() or Window(self)).present()
+
+
+if __name__ == "__main__":
+    sys.exit(TaskManager().run(sys.argv))

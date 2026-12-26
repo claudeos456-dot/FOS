@@ -1,0 +1,25 @@
+#!/usr/bin/python3 -I
+import os
+import sys
+
+os.environ.setdefault("GSK_RENDERER", "cairo")
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
+
+
+def activate(app):
+    window = app.get_active_window()
+    if not window:
+        view = Adw.ToolbarView(content=Gtk.Calendar(show_week_numbers=True, margin_start=16, margin_end=16,
+                                                    margin_bottom=16))
+        view.add_top_bar(Adw.HeaderBar())
+        window = Adw.ApplicationWindow(application=app, title="Calendar", content=view, resizable=False)
+    window.present()
+
+
+application = Adw.Application(application_id="org.featheros.Calendar")
+application.connect("activate", activate)
+sys.exit(application.run(sys.argv))

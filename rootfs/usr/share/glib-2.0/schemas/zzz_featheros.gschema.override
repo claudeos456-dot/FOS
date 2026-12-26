@@ -1,0 +1,48 @@
+[org.gnome.shell]
+enabled-extensions=['feather@featheros']
+favorite-apps=['org.mozilla.firefox.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.Settings.desktop', 'org.gnome.Ptyxis.desktop', 'org.gnome.Loupe.desktop', 'org.gnome.Decibels.desktop', 'org.featheros.Calendar.desktop', 'org.featheros.TaskManager.desktop']
+welcome-dialog-last-shown-version='999'
+
+[org.gnome.desktop.interface]
+cursor-theme='Glint-Dark'
+cursor-size=24
+font-name='Inter 10'
+document-font-name='Inter 10'
+accent-color='blue'
+enable-hot-corners=false
+
+[org.gnome.mutter]
+overlay-key=''
+# Feather snaps windows itself (halves, quarters and layouts)
+edge-tiling=false
+
+[org.gnome.mutter.keybindings]
+toggle-tiled-left=[]
+toggle-tiled-right=[]
+
+[org.gnome.shell.keybindings]
+toggle-message-tray=['<Super>m']
+show-screenshot-ui=['Print', '<Shift><Super>s']
+
+[org.gnome.desktop.wm.preferences]
+button-layout=':minimize,maximize,close'
+
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/featheros/fuji.jpg'
+picture-uri-dark='file:///usr/share/backgrounds/featheros/fuji-dark.jpg'
+picture-options='zoom'
+
+[org.gnome.desktop.screensaver]
+picture-uri='file:///usr/share/backgrounds/featheros/fuji.jpg'
+
+[org.gnome.desktop.wm.keybindings]
+maximize=[]
+unmaximize=[]
+show-desktop=['<Super>d']
+switch-windows=['<Alt>Tab']
+switch-windows-backward=['<Shift><Alt>Tab']
+switch-applications=['<Super>Tab']
+switch-applications-backward=['<Shift><Super>Tab']
+# Super+Space opens the launcher, so input sources switch with Super+I
+switch-input-source=['<Super>i', 'XF86Keyboard']
+switch-input-source-backward=['<Shift><Super>i', '<Shift>XF86Keyboard']

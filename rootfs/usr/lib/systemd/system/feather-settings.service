@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the Dock section in Settings matching the installed Settings version
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/lib/featheros/settings-appearance
+
+[Install]
+WantedBy=multi-user.target

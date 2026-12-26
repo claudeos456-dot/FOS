@@ -1,0 +1,103 @@
+#!/usr/bin/python3
+"""Dock, launcher and pointer options, opened from Settings > Appearance or the dock's menu."""
+import os
+import sys
+
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gio, GLib, Gtk
+
+SCHEMA_DIR = '/usr/share/gnome-shell/extensions/feather@featheros/schemas'
+
+
+def settings():
+    source = Gio.SettingsSchemaSource.new_from_directory(SCHEMA_DIR, Gio.SettingsSchemaSource.get_default(), False)
+    return Gio.Settings.new_full(source.lookup('org.featheros.shell', False), None, None)
+
+
+def cursor_themes():
+    """Installed pointer themes: folders that hold a "cursors" folder."""
+    found = set()
+    for base in [GLib.get_user_data_dir(), os.path.expanduser('~'), *GLib.get_system_data_dirs()]:
+        icons = os.path.join(base, '.icons' if base == os.path.expanduser('~') else 'icons')
+        if os.path.isdir(icons):
+            found.update(n for n in os.listdir(icons)
+                         if n != 'default' and os.path.isdir(os.path.join(icons, n, 'cursors')))
+    return sorted(found)
+
+
+def combo(title, names, values, current, chosen):
+    row = Adw.ComboRow(title=title, model=Gtk.StringList.new(names))
+    row.set_selected(values.index(current) if current in values else 0)
+    row.connect('notify::selected', lambda r, _p: chosen(values[r.get_selected()]))
+    return row
+
+
+def pointer_group(s):
+    desktop = Gio.Settings(schema_id='org.gnome.desktop.interface')
+    group = Adw.PreferencesGroup(title='Mouse pointer')
+    themes = cursor_themes()
+    values = ['auto', *themes]
+    names = ['Match light and dark theme', *[t.replace('-', ' ') for t in themes]]
+    sizes = [24, 32, 48, 64, 96]
+
+    style = combo('Style', names, values, s.get_string('cursor-style'),
+                  lambda v: s.set_string('cursor-style', v))
+    size = combo('Size', [str(n) for n in sizes], sizes, desktop.get_int('cursor-size'),
+                 lambda v: desktop.set_int('cursor-size', v))
+    group.add(style)
+    group.add(size)
+    reset = Gtk.Button(label='Reset pointer', halign=Gtk.Align.CENTER, margin_top=12)
+
+    def restore(_button):
+        style.set_selected(0)
+        size.set_selected(0)
+        s.reset('cursor-style')
+        desktop.reset('cursor-size')
+
+    reset.connect('clicked', restore)
+    group.add(reset)
+    return group
+
+
+def build(app):
+    if app.props.active_window:
+        app.props.active_window.present()
+        return
+    s = settings()
+    page = Adw.PreferencesPage()
+    page.add(pointer_group(s))
+    for name, rows in (
+            ('Dock', (
+                ('dock-blur', 'Blur', None),
+                ('dock-blur-strength', 'Blur strength', (1, 10, 1)),
+                ('dock-opacity', 'Tint (%)', (10, 95, 5)),
+                ('dock-radius', 'Corner roundness', (0, 31, 1)),
+                ('dock-icon-size', 'Icon size', (28, 48, 2)))),
+            ('Launcher', (
+                ('frosted-glass', 'Blur', None),
+                ('launcher-blur-strength', 'Blur strength', (1, 10, 1)),
+                ('launcher-opacity', 'Tint (%)', (10, 95, 5)),
+                ('launcher-icon-size', 'Icon size', (32, 72, 4))))):
+        group = Adw.PreferencesGroup(title=name)
+        for key, title, limits in rows:
+            widget = Adw.SpinRow.new_with_range(*limits) if limits else Adw.SwitchRow()
+            widget.set_title(title)
+            s.bind(key, widget, 'value' if limits else 'active', Gio.SettingsBindFlags.DEFAULT)
+            group.add(widget)
+        reset = Gtk.Button(label=f'Reset {name.lower()}', halign=Gtk.Align.CENTER, margin_top=12)
+        reset.connect('clicked', lambda _b, keys: [s.reset(k) for k in keys], [row[0] for row in rows])
+        group.add(reset)
+        page.add(group)
+    view = Adw.ToolbarView(content=page)
+    view.add_top_bar(Adw.HeaderBar())
+    Adw.ApplicationWindow(application=app, title='Dock, Launcher and Pointer', content=view,
+                          default_width=440, default_height=640).present()
+
+
+app = Adw.Application(application_id='org.featheros.Appearance', flags=Gio.ApplicationFlags.HANDLES_OPEN)
+app.connect('activate', build)
+app.connect('open', lambda a, *_: build(a))
+sys.exit(app.run(sys.argv))

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Dock, Launcher and Pointer
+Exec=feather-appearance %u
+Icon=preferences-desktop-appearance
+MimeType=x-scheme-handler/feather-appearance;
+NoDisplay=true

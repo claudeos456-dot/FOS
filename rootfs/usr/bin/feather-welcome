@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+"""Shown in the live session only: try Feather OS or install it."""
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
+
+
+def activate(app):
+    def install(*_):
+        subprocess.Popen(["liveinst"])
+        window.close()
+
+    buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, halign=Gtk.Align.CENTER)
+    for text, style, handler in (("Install Feather OS", "suggested-action", install),
+                                 ("Try Feather OS", "", lambda *_: window.close())):
+        button = Gtk.Button(label=text, css_classes=["pill"] + ([style] if style else []))
+        button.connect("clicked", handler)
+        buttons.append(button)
+    page = Adw.StatusPage(icon_name="feather-os", title="Welcome to Feather OS", child=buttons,
+                          description="Try it right now, or install it on this computer.\n"
+                                      "Your files stay untouched until you install.")
+    view = Adw.ToolbarView(content=page)
+    view.add_top_bar(Adw.HeaderBar())
+    window = Adw.ApplicationWindow(application=app, title="Welcome", content=view,
+                                   default_width=480, default_height=520)
+    window.present()
+
+
+application = Adw.Application(application_id="org.featheros.Welcome")
+application.connect("activate", activate)
+sys.exit(application.run(sys.argv))

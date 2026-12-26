@@ -1,0 +1,14 @@
+{
+  "parentMode": "user",
+  "hasOverview": false,
+  "showWelcomeDialog": false,
+  "showCalendarEvents": false,
+  "enabledExtensions": [
+    "feather@featheros"
+  ],
+  "panel": {
+    "left": [],
+    "center": [],
+    "right": []
+  }
+}

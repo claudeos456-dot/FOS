@@ -1,0 +1,8 @@
+[Unit]
+Description=Warm the disk cache for common apps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/feather-preload
+Nice=19
+IOSchedulingClass=idle

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+Comment=See what is using the processor, memory and other hardware
+Exec=feather-taskman
+Icon=org.featheros.TaskManager
+Categories=System;Monitor;
+Keywords=process;cpu;memory;gpu;kill;
+StartupNotify=true

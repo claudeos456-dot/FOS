@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""Add a "Dock" section to Settings > Appearance.
+
+GNOME Settings has no plug-ins. GLib can swap one of an app's built-in layout files for another
+(G_RESOURCE_OVERLAYS), so take the layout from the installed Settings, add a link, and point to it.
+Run at image build time (and again after a Settings update).
+"""
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+BINARY = os.environ.get('BINARY', '/usr/bin/gnome-control-center')
+OUT = os.environ.get('OUT', '/usr/share/featheros/cc-background-panel.ui')
+ENV = os.environ.get('ENVFILE', '/etc/environment.d/91-featheros-settings.conf')
+
+GROUP = """<object class="AdwPreferencesGroup">
+  <property name="title">Dock, Launcher and Pointer</property>
+  <child>
+    <object class="GtkLinkButton">
+      <property name="uri">feather-appearance:dock</property>
+      <property name="label">Customize the dock, launcher and pointer</property>
+    </object>
+  </child>
+</object>"""
+
+
+def main():
+    names = subprocess.check_output(['gresource', 'list', BINARY], text=True).split()
+    path = next(n for n in names if n.endswith('/background/cc-background-panel.ui'))
+    tree = ET.ElementTree(ET.fromstring(subprocess.check_output(['gresource', 'extract', BINARY, path])))
+    page = next(o for o in tree.iter('object') if o.get('class') == 'AdwPreferencesPage')
+    child = ET.Element('child')
+    child.append(ET.fromstring(GROUP))
+    # second on the page: right under the light/dark choice, where it is seen without scrolling
+    first = next(i for i, e in enumerate(page) if e.tag == 'child')
+    page.insert(first + 1, child)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    tree.write(OUT, encoding='UTF-8', xml_declaration=True)
+    os.makedirs(os.path.dirname(ENV), exist_ok=True)
+    with open(ENV, 'w') as f:
+        f.write(f'G_RESOURCE_OVERLAYS={path}={OUT}\n')
+    print('added the Dock section to', path)
+
+
+try:
+    main()
+except Exception as error:  # a changed Settings layout must not break the build
+    print('Settings > Appearance was left as it is:', error, file=sys.stderr)

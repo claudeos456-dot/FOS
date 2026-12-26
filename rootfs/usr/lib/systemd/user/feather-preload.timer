@@ -1,0 +1,9 @@
+[Unit]
+Description=Warm the disk cache shortly after login
+
+[Timer]
+OnStartupSec=20s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
