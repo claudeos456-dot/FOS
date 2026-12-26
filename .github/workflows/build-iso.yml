@@ -1,0 +1,92 @@
+name: Build Feather OS ISO
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  iso:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write   # to publish the ISO under Releases
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [minimal, full]
+    env:
+      EDITION: ${{ matrix.edition }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free up disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build inside a Fedora 45 container
+        shell: bash
+        run: |
+          sudo modprobe loop
+          mkdir -p out
+          docker run --rm --privileged -v /dev:/dev -v "$PWD":/work -w /work fedora:45 \
+            bash ./build.sh "$EDITION" 2>&1 | tee "out/build-$EDITION.log"
+      # The build runs as root, so copy the logs somewhere the upload can read them,
+      # and print the errors as annotations on the run's summary page.
+      - name: Report why the build failed
+        if: failure()
+        shell: bash
+        run: |
+          set +e +o pipefail
+          report=report
+          mkdir -p "$report"
+          sudo find out -type f -name '*.log' -exec cp --backup=numbered -t "$report" {} +
+          sudo chown -R "$(id -u):$(id -g)" "$report"
+
+          escape() { sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}'; }
+          tail_text=$(tail -n 25 "$report/build-$EDITION.log" | cut -c1-300)
+          errors=$(cd "$report" && grep -rhiE 'error|fail|traceback|no match|unable to|not found' . \
+                     | grep -viE 'libgpg-error|error-report|failed=0' | awk '!seen[$0]++' | tail -n 30 | cut -c1-300)
+          [ -n "$tail_text" ] && echo "::error title=$EDITION: end of build output::$(printf '%s\n' "$tail_text" | escape)"
+          [ -n "$errors" ] && echo "::error title=$EDITION: error lines from the logs::$(printf '%s\n' "$errors" | escape)"
+          {
+            echo "### $EDITION: end of build output"; echo '```'; echo "$tail_text"; echo '```'
+            echo "### $EDITION: error lines"; echo '```'; echo "$errors"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: feather-os-${{ matrix.edition }}
+          path: |
+            out/*.iso
+            out/*-package-sizes.txt
+          retention-days: 14
+      # Release files must be under 2 GiB, so a bigger ISO is published in parts.
+      - name: Publish to Releases
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$GITHUB_RUN_NUMBER"
+          mkdir -p release
+          for iso in out/*.iso; do
+            name=$(basename "$iso")
+            (cd out && sha256sum "$name") > "release/$name.sha256"
+            if [ "$(stat -c %s "$iso")" -lt 2000000000 ]; then
+              sudo mv "$iso" release/
+            else
+              split -b 1900M -d "$iso" "release/$name.part"
+              sudo rm -f -- "$iso"
+            fi
+          done
+          notes="If an ISO is split into .part files, download them all and join them.
+          Windows:  copy /b NAME.iso.part00 + NAME.iso.part01 NAME.iso
+          Linux:    cat NAME.iso.part* > NAME.iso"
+          # both editions share one release; whichever job is first creates it
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --target "$GITHUB_SHA" \
+              --title "Feather OS build $GITHUB_RUN_NUMBER" --notes "$notes" ||
+            gh release view "$tag" >/dev/null
+          gh release upload "$tag" release/* --clobber
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: logs-${{ matrix.edition }}
+          path: report
+          if-no-files-found: ignore
